@@ -12,7 +12,7 @@ export const assets = [
 ];
 export type Category='Payments'|'Orders'|'Investments';
 export type Status='Pending'|'Approved'|'Completed'|'Failed'|'Cancelled';
-export type Entry={id:string;name:string;category:Category;status:Status;cents:number;date:string;detail:string;fee?:number;hash?:`0x${string}`;gasWei?:string;owner?:string;allocation?:Record<string,number>};
+export type Entry={id:string;assetSymbol?:string;name:string;category:Category;status:Status;cents:number;date:string;detail:string;fee?:number;hash?:`0x${string}`;gasWei?:string;owner?:string;allocation?:Record<string,number>};
 export function portfolioHoldings(entries:Entry[]){
   const holdings=assets.map(asset=>({...asset,cents:Math.round(asset.value*100)}));
   for(const entry of entries){
@@ -29,7 +29,7 @@ export function portfolioHoldings(entries:Entry[]){
 export const seedActivity:Entry[]=[
   {id:'cart',name:'Apple Store & Aesop',category:'Orders',status:'Pending',cents:14200,date:'Dec 26, 11:42 AM',detail:'Multi-merchant cart checkout'},
   {id:'nothing',name:'Nothing Tech Store',category:'Payments',status:'Completed',cents:19500,date:'Dec 26, 11:14 AM',detail:'Demo payment',fee:2},
-  {id:'eth',name:'ETH DCA Purchase',category:'Investments',status:'Completed',cents:80000,date:'Dec 25, 4:05 PM',detail:'Simulated portfolio allocation'},
+  {id:'eth',assetSymbol:'ETH',name:'ETH DCA Purchase',category:'Investments',status:'Completed',cents:80000,date:'Dec 25, 4:05 PM',detail:'Simulated portfolio allocation'},
   {id:'blocked',name:'Blocked Payment Attempt',category:'Payments',status:'Failed',cents:72000,date:'Dec 24, 5:18 PM',detail:'Merchant outside the demo allowlist'},
   {id:'deposit',name:'USDC Deposit (Base)',category:'Payments',status:'Completed',cents:135000,date:'Dec 24, 10:20 AM',detail:'Simulated demo deposit'},
 ];

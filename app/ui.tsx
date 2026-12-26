@@ -6,7 +6,7 @@ export function Badge({children,tone='purple'}:{children:ReactNode;tone?:string}
 export function Card({children,className=''}:{children:ReactNode;className?:string}){
  return <section className={'card '+className}>{children}</section>;
 }
-export function Field({label,children}:{label:string;children:ReactNode}){
+export function Field({label,children}:{label:ReactNode;children:ReactNode}){
  return <label className="field"><span>{label}</span>{children}</label>;
 }
 export function Modal({title,children,onClose,busy}:{title:string;children:ReactNode;onClose:()=>void;busy:boolean}){
@@ -17,7 +17,7 @@ export function Modal({title,children,onClose,busy}:{title:string;children:React
    {children}
  </dialog>;
 }
-export function Pair({label,children}:{label:string;children:ReactNode}){
+export function Pair({label,children}:{label:ReactNode;children:ReactNode}){
  return <div className="pair"><span>{label}</span><strong>{children}</strong></div>;
 }
 

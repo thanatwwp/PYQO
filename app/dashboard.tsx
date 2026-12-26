@@ -10,6 +10,7 @@ import {Badge,Card,Field,Modal,Pair} from './ui';
 import {ReceiveCode,Scanner} from './scanner';
 import type {Screen} from '../lib/routes';
 import {Icon} from './icons';
+import {AssetIcon} from './asset-icon';
 import {Chart,periods} from './portfolio-chart';
 import {connectMetaMask,getApi,provider} from '../lib/connection';
 import {subscribeWalletEvents} from '../lib/injected-wallet';
@@ -65,7 +66,7 @@ function Allocation({holdings,total}:{holdings:ReturnType<typeof portfolioHoldin
  <div className="legend">{holdings.map(item=><span key={item.symbol}><i style={{background:item.color}}/>{item.symbol} <b className="mono">{(item.cents/total*100).toFixed(0)}%</b></span>)}</div></>;
 }
 function EntryRow({entry,onClick}:{entry:Entry;onClick:()=>void}){
- return <button className="entry" onClick={onClick}><span className={'entryIcon '+tone(entry.status)}><Icon name={entry.category==='Orders'?'bag':entry.category==='Investments'?'invest':entry.status==='Failed'?'alert':'wallet'}/></span><span className="entryInfo"><strong>{entry.name}</strong><small>{entry.date} · {entry.category}</small></span><span className="entryEnd"><strong className="mono">{entry.cents<0?'+':''}${transactionMoney(Math.abs(entry.cents))}</strong><Badge tone={tone(entry.status)}>{entry.status}</Badge></span></button>;
+ return <button className="entry" onClick={onClick}>{entry.assetSymbol?<AssetIcon symbol={entry.assetSymbol}/>:<span className={'entryIcon '+tone(entry.status)}><Icon name={entry.category==='Orders'?'bag':entry.category==='Investments'?'invest':entry.status==='Failed'?'alert':'wallet'}/></span>}<span className="entryInfo"><strong>{entry.name}</strong><small>{entry.date} · {entry.category}</small></span><span className="entryEnd"><strong className="mono">{entry.cents<0?'+':''}${transactionMoney(Math.abs(entry.cents))}</strong><Badge tone={tone(entry.status)}>{entry.status}</Badge></span></button>;
 }
 
 export function Dashboard({screen}:{screen:Screen}){
@@ -91,7 +92,7 @@ export function Dashboard({screen}:{screen:Screen}){
  const buyCommand='Buy '+paperSize.trim()+(paperBasis==='cash'?' USDC of ':' ')+selectedInstrument.symbol;
  const ticket=/^(?:\d+(?:\.\d+)?|\.\d+)$/.test(paperSize.trim())?parsePaperBuy(buyCommand):null;
  const paperEntries:Entry[]=paperFills.map(fill=>({
-   id:fill.id,name:fillInstrument(fill).symbol+' paper buy · '+showQuantity(fill.quantity)+' '+unitsLabel(fillInstrument(fill).unit,fill.quantity),date:new Date(fill.time).toLocaleString(),
+   id:fill.id,assetSymbol:fillInstrument(fill).symbol,name:fillInstrument(fill).symbol+' paper buy · '+showQuantity(fill.quantity)+' '+unitsLabel(fillInstrument(fill).unit,fill.quantity),date:new Date(fill.time).toLocaleString(),
    category:'Investments',status:'Completed',cents:costMicros(fill.quantity,fill.unitCents)/10000,
    detail:fill.source+' · Filled at '+money(fill.unitCents)+' paper USDC per '+fillInstrument(fill).unit+' · Order '+fill.id
  }));
@@ -552,7 +553,7 @@ export function Dashboard({screen}:{screen:Screen}){
      </Card>}
      {!live&&liveItems.length>0&&<div className="notice"><span>Dot prepared a Sepolia test cart with {liveItems.length} items.</span><button className="secondary" onClick={()=>setMode('live')}>Review Sepolia cart</button></div>}
      <Card>{sectionHead('Paper trading',<Badge>Simulation</Badge>)}
-       <Field label="Paper instrument"><select value={selectedInstrument.id} onChange={event=>setSelectedInstrument(instruments.find(item=>item.id===event.target.value)??instruments[0])}>{groups.map(group=><optgroup key={group} label={group}>{instruments.filter(item=>item.group===group).map(item=><option key={item.id} value={item.id}>{item.name} ({item.symbol})</option>)}</optgroup>)}</select></Field>
+       <Field label="Paper instrument"><span className="assetSelect"><AssetIcon symbol={selectedInstrument.symbol}/><select value={selectedInstrument.id} onChange={event=>setSelectedInstrument(instruments.find(item=>item.id===event.target.value)??instruments[0])}>{groups.map(group=><optgroup key={group} label={group}>{instruments.filter(item=>item.group===group).map(item=><option key={item.id} value={item.id}>{item.name} ({item.symbol})</option>)}</optgroup>)}</select></span></Field>
        <p className="muted">Fixed demo price · {money(selectedInstrument.unitCents)} paper USDC per {selectedInstrument.unit}. Buy commands fill immediately.</p>
        <Field label="Size order by"><select value={paperBasis} onChange={event=>setPaperBasis(event.target.value)}><option value="units">Asset quantity</option><option value="cash">Paper USDC budget</option></select></Field>
        <Field label={paperBasis==='cash'?'Budget (paper USDC)':'Asset quantity'}><input inputMode="decimal" value={paperSize} onChange={event=>setPaperSize(event.target.value)}/></Field>
@@ -579,17 +580,17 @@ export function Dashboard({screen}:{screen:Screen}){
  </div>;
  const invest=()=> <>
    <Card>{sectionHead('Paper trading account',<Badge>Simulation</Badge>)}<Pair label="Paper buying power">{transactionMoney(paper.cash)} USDC</Pair>
-     {instruments.filter(item=>paper.positions[item.id]).map(item=><Pair key={item.id} label={item.name+' · '+item.symbol}>{showQuantity(paper.positions[item.id])} {unitsLabel(item.unit,paper.positions[item.id])}</Pair>)}
+     {instruments.filter(item=>paper.positions[item.id]).map(item=><Pair key={item.id} label={<span className="assetLabel"><AssetIcon symbol={item.symbol}/>{item.name} · {item.symbol}</span>}>{showQuantity(paper.positions[item.id])} {unitsLabel(item.unit,paper.positions[item.id])}</Pair>)}
      <p className="muted">Starting cash 1,000.00 paper USDC · Fixed demo quotes</p><Link className="textLink" href="/dot">Place an order with Dot</Link></Card>
    <div className="grid">
      <Card>{sectionHead('Total portfolio value',<div className="segmented">{(Object.keys(periods) as Array<keyof typeof periods>).map(item=><button key={item} aria-pressed={period===item} onClick={()=>setPeriod(item)}>{item}</button>)}</div>)}<div className="balance mono">${money(portfolioTotal)}</div><p className="muted">Simulated performance · {period}</p><Chart period={period}/><Allocation holdings={holdings} total={portfolioTotal}/></Card>
      <Card className="proposal">{sectionHead('AI Portfolio Proposal',<Badge tone="amber">{pendingInvest?'Pending':'Simulated'}</Badge>)}<h3>L1 Momentum Rebalance</h3><p className="muted">Adjust the amounts to prepare a simulated multi-asset allocation.</p>
-       <div className="allocationInputs">{assets.map(asset=><Field key={asset.symbol} label={asset.symbol+' (USDC)'}><input inputMode="decimal" value={alloc[asset.symbol]??''} onChange={event=>setAlloc(previous=>({...previous,[asset.symbol]:event.target.value}))} placeholder="0.00"/></Field>)}</div>
+       <div className="allocationInputs">{assets.map(asset=><Field key={asset.symbol} label={<span className="assetLabel"><AssetIcon symbol={asset.symbol}/>{asset.symbol} (USDC)</span>}><input inputMode="decimal" value={alloc[asset.symbol]??''} onChange={event=>setAlloc(previous=>({...previous,[asset.symbol]:event.target.value}))} placeholder="0.00"/></Field>)}</div>
        <Pair label="Total allocation"><span className="mono">${money(investmentTotal*100)}</span></Pair><button className="primary full" onClick={()=>{try{if(!investmentLines.length)throw Error('Enter at least one allocation amount.');investmentLines.forEach(item=>demoAmount(item.raw));open('investment');}catch(error){failure(error);}}}><Icon name="key" size={16}/> Review simulated investment</button>
      </Card>
    </div>
    <Card>{sectionHead('Holdings & Watchlist',<Badge tone="neutral">Demo Data</Badge>)}<input className="full" placeholder="Search ETH, SOL, USDC, OUSG…" aria-label="Search holdings" value={filter} onChange={event=>setFilter(event.target.value)}/>
-     {holdings.filter(asset=>(asset.symbol+' '+asset.name).toLowerCase().includes(filter.toLowerCase())).map(asset=><div className="pair holding" key={asset.symbol}><div><strong>{asset.symbol} · {asset.name}</strong><small className="muted">{watch.includes(asset.symbol)?'Watching':'Demo holding'}</small></div><span className="mono">${money(asset.cents)} <small className="positive">{asset.change}</small></span><button className="chip" aria-pressed={watch.includes(asset.symbol)} aria-label={(watch.includes(asset.symbol)?'Unwatch ':'Watch ')+asset.symbol} onClick={()=>setWatch(previous=>previous.includes(asset.symbol)?previous.filter(item=>item!==asset.symbol):[...previous,asset.symbol])}>{watch.includes(asset.symbol)?'★':'☆'}</button></div>)}
+     {holdings.filter(asset=>(asset.symbol+' '+asset.name).toLowerCase().includes(filter.toLowerCase())).map(asset=><div className="pair holding" key={asset.symbol}><div><strong className="assetLabel"><AssetIcon symbol={asset.symbol}/>{asset.symbol} · {asset.name}</strong><small className="muted">{watch.includes(asset.symbol)?'Watching':'Demo holding'}</small></div><span className="mono">${money(asset.cents)} <small className="positive">{asset.change}</small></span><button className="chip" aria-pressed={watch.includes(asset.symbol)} aria-label={(watch.includes(asset.symbol)?'Unwatch ':'Watch ')+asset.symbol} onClick={()=>setWatch(previous=>previous.includes(asset.symbol)?previous.filter(item=>item!==asset.symbol):[...previous,asset.symbol])}>{watch.includes(asset.symbol)?'★':'☆'}</button></div>)}
      {!assets.some(asset=>(asset.symbol+' '+asset.name).toLowerCase().includes(filter.toLowerCase()))&&<p className="empty">No assets match your search.</p>}
    </Card>
  </>;
@@ -712,7 +713,7 @@ export function Dashboard({screen}:{screen:Screen}){
      <div className="actions"><button className="secondary" onClick={()=>open('receive')}>Receive QR</button><button className="secondary" onClick={()=>open('withdraw')}>Withdraw USDC</button></div>
    </div>;
    if(kind==='receipt'&&currentReceipt)return <div className="stack">
-     <div className="sectionHead"><h3>{currentReceipt.name}</h3><Badge tone={tone(currentReceipt.status)}>{currentReceipt.status}</Badge></div>
+     <div className="sectionHead"><h3 className="assetLabel">{currentReceipt.assetSymbol&&<AssetIcon symbol={currentReceipt.assetSymbol}/>} {currentReceipt.name}</h3><Badge tone={tone(currentReceipt.status)}>{currentReceipt.status}</Badge></div>
      <Pair label="Date">{currentReceipt.date}</Pair><Pair label="Type">{currentReceipt.category}</Pair><Pair label="USDC amount"><span className="mono">${transactionMoney(Math.abs(currentReceipt.cents))}</span></Pair>
      <Pair label="Network fee">{currentReceipt.gasWei?formatEther(BigInt(currentReceipt.gasWei))+' Sepolia ETH':currentReceipt.fee===undefined?'—':money(currentReceipt.fee)+' USDC (demo)'}</Pair><p className="muted">{currentReceipt.detail}</p>
      {currentReceipt.hash?<a className="secondary full" href={explorer(currentReceipt.hash)} target="_blank" rel="noreferrer">View on Sepolia Etherscan <Icon name="link" size={15}/></a>:<Badge>Demo receipt</Badge>}
@@ -728,7 +729,7 @@ export function Dashboard({screen}:{screen:Screen}){
      <button className="primary full">Review payment</button>
    </form>;
    if(kind==='investment')return <div className="stack">
-     <Badge>Simulation</Badge>{investmentLines.map(item=><Pair key={item.symbol} label={item.symbol}>{item.raw} USDC</Pair>)}
+     <Badge>Simulation</Badge>{investmentLines.map(item=><Pair key={item.symbol} label={<span className="assetLabel"><AssetIcon symbol={item.symbol}/>{item.symbol}</span>}>{item.raw} USDC</Pair>)}
      <p className="muted">Approval records a simulated allocation in your demo activity.</p><button className="primary full" onClick={()=>void run(()=>{
        const cents=investmentLines.reduce((sum,item)=>sum+demoAmount(item.raw),0);
        if(policy.paused||!policy.invest)throw Error('Investment simulation is paused in PYQO Key.');

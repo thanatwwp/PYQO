@@ -199,3 +199,9 @@ dialog video{max-width:100%;border-radius:12px}
 @media(max-width:365px){.topbar{padding-inline:10px}.workspace{padding-inline:12px}.card{padding:12px}.walletChip{font-size:11px}.topTitle{gap:4px}.mobileTitle{font-size:17px}.productGrid{grid-template-columns:1fr}.entry{gap:8px}}
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
 
+.assetMark{display:inline-flex;align-items:center;justify-content:center;flex:none;width:28px;height:28px;border-radius:9px;vertical-align:middle}
+.asset-green{background:#d7f5e3;color:#146342}.asset-amber{background:#ffebcd;color:#8a480b}
+.asset-blue{background:#deebff;color:#24539a}.asset-rose{background:#ffe1e7;color:#9c3049}
+.asset-slate{background:#e5e9ef;color:#404d63}.asset-violet{background:#eee3ff;color:#643aa3}
+.assetLabel,.assetSelect{display:inline-flex;align-items:center;gap:8px}
+.assetSelect{display:flex}.assetSelect select{min-width:0;flex:1}
