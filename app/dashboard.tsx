@@ -14,6 +14,7 @@ import {Chart,periods} from './portfolio-chart';
 import {connectMetaMask} from '../lib/connection';
 import {selectInjectedProvider,subscribeWalletEvents} from '../lib/injected-wallet';
 import {pilotProducts,pilotReadiness,pilotTotal} from '../lib/pilot';
+import {catalogReply} from '../lib/catalog-assistant';
 
 const navigation=[['home','Home'],['dot','Dot AI'],['invest','Invest'],['activity','Activity'],['key','PYQO Key']] as const;
 const dest=(id:Screen)=>id==='home'?'/':'/'+id;
@@ -21,7 +22,7 @@ const short=(value:string)=>value.slice(0,6)+'…'+value.slice(-4);
 const explorer=(hash:Hex)=>'https://sepolia.etherscan.io/tx/'+hash;
 const now=()=>new Date().toLocaleString('en-US',{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'});
 const testAmount=(amount:bigint|undefined)=>amount===undefined?'—':formatUSDC(amount)+' USDC';
-type Chat={role:'user'|'assistant';content:string;mode?:string};
+type Chat={role:'user'|'assistant';content:string;mode?:string;activity?:boolean};
 type LiveOrder={id:Hex;owner:Address;recipients:Address[];amounts:string[];total:string};
 type Pick={id:string;quantity:number};
 type DotProposal={catalogMode:'demo'|'sepolia';items:Pick[]};
@@ -300,36 +301,36 @@ export function Dashboard({screen}:{screen:Screen}){
      if(!cancel)await relay('executed',order,receipt.transactionHash);
    });
  }
- function ask(event:FormEvent<HTMLFormElement>){
-   event.preventDefault();
-   const message=prompt.trim();if(!message)return;
+ function ask(text:string){
+   const message=text.trim();if(!message)return;
    void run(async()=>{
      setPrompt('');
      setProposal(null);
      setChat(previous=>[...previous,{role:'user',content:message}]);
-     const tracking=/^(?:track|where is|what is the status of)\b.*\border\b/i.test(message);
-     const dotProvider=service.dotProvider??(service.openai?'openai':service.discovery?'n8n':'local');
-     if(!tracking&&dotProvider!=='local'){
-       const catalogMode=live?'sepolia':'demo';
-       const response=await fetch(dotProvider==='openai'?'/api/dot':'/api/discovery',{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+token},body:JSON.stringify({message,query:message,catalogMode,history:chat.slice(-6).map(({role,content})=>({role,content:content.slice(0,1500)}))})});
-       const result=await response.json();
-       if(!response.ok)throw Error(result.error??'Dot AI is unavailable.');
-       const items:Pick[]=result.plan.items.map((item:{id:string;quantity:number})=>({id:item.id,quantity:item.quantity}));
-       setChat(previous=>[...previous,{role:'assistant',mode:dotProvider==='openai'?'GPT Dot':'Dot via n8n',content:result.answer}]);
-       if(items.length)setProposal({catalogMode,items});
+     if(/\b(?:track|tracking|status of|where(?:'s| is))\b.*\b(?:order|package)\b/i.test(message)){
+       const latest=thisOrders[0];
+       const status=live?(latest?orderStates[latest.id]??'Pending':'No Sepolia order saved in this browser'):entries.find(entry=>entry.id==='cart')?.status??'No recent demo order';
+       setChat(previous=>[...previous,{role:'assistant',mode:'Order tracking',content:status+'. Open Activity to see approvals and receipts.',activity:true}]);
        return;
      }
-     let content:string;
-     if(/track|delivery|shipping/i.test(message)){
-       content=live?'Sepolia order approvals and settlement statuses are in Activity. Merchant shipping is simulated.':`Demo order: ${entries.find(entry=>entry.id==='cart')?.status??'No recent order'}. Open Activity for the latest receipt.`;
-     }else if(live){
-       content='North Store has the lower-priced demo earbuds at 2.00 test USDC. Peak Store lists a USB-C cable at 1.00 test USDC. Add items to review the exact recipient addresses.';
-     }else{
-       const budget=Number(message.match(/(?:under|budget|up to)\s*\$?\s*(\d+(?:\.\d+)?)/i)?.[1]??Infinity);
-       const candidates=demoProducts.filter(item=>item.cents<=budget*100);
-       content=candidates.length?candidates.map(item=>`${item.merchant} · ${item.name} · ${money(item.cents)} USDC.`).join(' '):'No products in the demo catalog fit that budget.';
+     const catalogMode=live?'sepolia':'demo';
+     const dotProvider=service.dotProvider??(service.openai?'openai':service.discovery?'n8n':'local');
+     if(token.trim()&&dotProvider!=='local'){
+       try{
+         const response=await fetch(dotProvider==='openai'?'/api/dot':'/api/discovery',{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+token.trim()},body:JSON.stringify({message,query:message,catalogMode,history:chat.slice(-6).map(({role,content})=>({role,content:content.slice(0,1500)}))}),signal:AbortSignal.timeout(18000)});
+         const result=await response.json();
+         if(!response.ok||typeof result.answer!=='string'||!Array.isArray(result.plan?.items))throw Error('Hosted Dot is unavailable.');
+         const items:Pick[]=result.plan.items.map((item:{id:string;quantity:number})=>({id:item.id,quantity:item.quantity}));
+         setChat(previous=>[...previous,{role:'assistant',mode:dotProvider==='openai'?'GPT Dot':'Dot via n8n',content:result.answer}]);
+         if(items.length)setProposal({catalogMode,items});
+         return;
+       }catch{
+         info('Hosted Dot is unavailable. Using the catalog assistant.');
+       }
      }
-     setChat(previous=>[...previous,{role:'assistant',mode:'Local demo',content}]);
+     const {answer,items}=catalogReply(message,catalogMode);
+     setChat(previous=>[...previous,{role:'assistant',mode:'Dot · Catalog assistant',content:answer}]);
+     if(items.length)setProposal({catalogMode,items});
    });
  }
  function amountForm(event:FormEvent<HTMLFormElement>){
@@ -474,7 +475,7 @@ export function Dashboard({screen}:{screen:Screen}){
        <p>I compared two stores and found a combined cart with one USDC approval.</p>
        <div className="productGrid">{live?catalog.slice(0,3).map(product=><div className="product" key={product.id}><small>{product.merchant}</small><h3>{product.name}</h3><p className="muted">{product.detail}</p><div className="sectionHead"><strong className="mono">{testAmount(BigInt(product.amount))}</strong><button className="textLink" onClick={()=>setPick(previous=>previous.some(item=>item.id===product.id)?previous.map(item=>item.id===product.id?{...item,quantity:Math.min(5,item.quantity+1)}:item):[...previous,{id:product.id,quantity:1}])}>+ Add</button></div></div>):demoProducts.slice(0,2).map(product=><div className="product" key={product.id}><small>{product.merchant}</small><h3>{product.name}</h3><p className="muted">{product.detail}</p><div className="sectionHead"><strong className="mono">${money(product.cents)}</strong><button className="textLink" onClick={()=>changeCart(product,1)}>+ Add</button></div></div>)}</div>
      </Card>
-     {chat.map((message,index)=><div className={'bubble '+message.role} key={index}>{message.mode&&<small>{message.mode}</small>}{message.content}</div>)}
+     <div className="stack" aria-live="polite">{chat.map((message,index)=><div className={'bubble '+message.role} key={index}>{message.mode&&<small>{message.mode}</small>}{message.content}{message.activity&&<div><Link href="/activity" className="textLink">View Activity</Link></div>}</div>)}</div>
      {proposal&&proposedLines.length>0&&<Card>
        {sectionHead('Dot’s proposed cart',<Badge>{proposal.catalogMode==='demo'?'Demo':'Sepolia'}</Badge>)}
        {proposedLines.map(line=><Pair key={line.id} label={line.merchant+' · '+line.name+' × '+line.quantity}>{testAmount(BigInt(line.units))}</Pair>)}
@@ -482,9 +483,9 @@ export function Dashboard({screen}:{screen:Screen}){
        <div className="actions"><button className="primary" onClick={applyProposal}>Use this cart</button><button className="bare" onClick={()=>setProposal(null)}>Dismiss proposal</button></div>
      </Card>}
      {!live&&liveItems.length>0&&<div className="notice"><span>Dot prepared a Sepolia test cart with {liveItems.length} items.</span><button className="secondary" onClick={()=>setMode('live')}>Review Sepolia cart</button></div>}
-     <form className="prompt" onSubmit={ask}><input aria-label="Ask Dot AI" value={prompt} onChange={event=>setPrompt(event.target.value)} maxLength={1200} placeholder="Ask Dot to compare products or track an order…"/><button className="round primary" aria-label="Send prompt" disabled={busy}><Icon name="send" size={17}/></button></form>
+     <form className="prompt" onSubmit={event=>{event.preventDefault();ask(prompt);}}><input aria-label="Ask Dot AI" value={prompt} onChange={event=>setPrompt(event.target.value)} maxLength={1200} placeholder="Ask Dot to compare products or track an order…"/><button className="round primary" aria-label="Send prompt" disabled={busy||!prompt.trim()}><Icon name="send" size={17}/></button></form>
      {busy&&<p className="muted" role="status">Dot is preparing a reply…</p>}
-     <div className="actions">{['Compare chargers','Find a two-store cart','Track my order'].map(text=><button key={text} className="chip" onClick={()=>setPrompt(text)}>{text}</button>)}</div>
+     <div className="actions">{['Compare chargers','Find a two-store cart','Track my order'].map(text=><button key={text} className="chip" disabled={busy} onClick={()=>ask(text)}>{text}</button>)}</div>
    </div>
    <div className="stack">
      <Card>

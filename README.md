@@ -26,6 +26,8 @@ The preset cart works in **Demo** mode without a wallet or access token. Demo ap
 
 ### Optional live Dot test
 
+Dot chat can compare the built-in catalog, propose a cart and open order tracking without a token. In Sepolia mode, try **Compare chargers** or **Find a two-store cart**. For a model-generated reply, use the optional reviewer token below.
+
 If the team shared a reviewer access token with you privately, save it under **Profile & Settings → Integration access → Demo access token**. In [Dot AI](https://pyqo.vercel.app/dot), send this prompt:
 
 > Propose a cart with one USB-C wall charger and one hand balm from two different stores under 150 USDC including the fee. Please include both items.
