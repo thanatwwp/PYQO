@@ -1,0 +1,80 @@
+{
+  "name": "PYQO · Demo Catalog Discovery",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "pyqo-discovery",
+        "authentication": "headerAuth",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "aa398e23-ed72-4bb1-aa24-d44035f3e2fb",
+      "name": "Discovery webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        0,
+        0
+      ],
+      "webhookId": "c8be51f7-31a2-4fd2-83cc-364f10a4de4c"
+    },
+    {
+      "parameters": {
+        "jsCode": "const {query,products}=$json.body;\nif(typeof query!=='string'||!Array.isArray(products)||products.length>12)throw Error('Invalid discovery request');\nconst words=query.toLowerCase().match(/[a-z0-9]{3,}/g)??[];\nconst scored=products.map(product=>({product,score:words.filter(word=>(product.name+' '+product.merchant+' '+product.detail).toLowerCase().includes(word)).length}));\nconst ranked=scored.filter(entry=>entry.score>0).sort((a,b)=>b.score-a.score||a.product.amount-b.product.amount);\nconst selected=(ranked.length?ranked:scored).slice(0,4).map(entry=>entry.product);\nconst first=selected[0];\nconst other=selected.find(item=>item.merchant!==first?.merchant)??products.find(item=>item.merchant!==first?.merchant);\nconst comparison=[first,other].filter(Boolean);\nconst answer=comparison.length?comparison.map(p=>p.merchant+' lists '+p.name+' at '+(p.amount/1000000).toFixed(2)+' test USDC ('+p.detail+').').join(' '):'No catalog matches.';\nreturn [{json:{answer:'Demo catalog comparison. '+answer,items:comparison.map(p=>({id:p.id,quantity:1}))}}];"
+      },
+      "id": "df4fe067-5b82-4256-91ad-8bb70abbfb4f",
+      "name": "Compare catalog merchants",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        260,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ $json }}",
+        "options": {}
+      },
+      "id": "c304d846-a91b-4ba0-9fca-543ec6228e76",
+      "name": "Return a proposed cart",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.4,
+      "position": [
+        520,
+        0
+      ]
+    }
+  ],
+  "connections": {
+    "Discovery webhook": {
+      "main": [
+        [
+          {
+            "node": "Compare catalog merchants",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Compare catalog merchants": {
+      "main": [
+        [
+          {
+            "node": "Return a proposed cart",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "active": false,
+  "pinData": {}
+}

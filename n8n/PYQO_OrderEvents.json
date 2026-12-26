@@ -1,0 +1,10 @@
+{
+  "name": "PYQO · Verified Order Events",
+  "nodes": [
+    {"parameters":{"httpMethod":"POST","path":"pyqo-order-events","authentication":"headerAuth","responseMode":"responseNode","options":{}},"id":"73e1e62b-74ee-412b-9b66-ef634501f172","name":"Verified event webhook","type":"n8n-nodes-base.webhook","typeVersion":2,"position":[0,0],"webhookId":"610b753c-d08e-43b9-8589-ff7bb75cc989"},
+    {"parameters":{"jsCode":"const p = $json.body;\nif (!p || p.verified !== true || p.chainId !== 11155111 || p.contract !== '0xe965c5c766f18b17fcba54b31d986d8ba1b92112' || !['approved','executed'].includes(p.event) || !/^0x[0-9a-f]{64}$/i.test(p.txHash) || !/^0x[0-9a-f]{64}$/i.test(p.orderId) || !/^0x[0-9a-f]{40}$/i.test(p.user)) throw new Error('Invalid verified PYQO event');\nreturn [{ json: { ok: true, event: p.event, orderId: p.orderId, txHash: p.txHash, wallet: p.user, chain: 'Ethereum Sepolia', block: p.blockNumber, explorer: p.explorer, notification: p.event === 'approved' ? 'Order approved on-chain; awaiting agent execution.' : 'Order executed on-chain; demo payment settled.', recordedAt: new Date().toISOString() } }];"},"id":"8e6cf04f-6e33-4c7f-94fc-4c71ae721100","name":"Validate and format receipt","type":"n8n-nodes-base.code","typeVersion":2,"position":[260,0]},
+    {"parameters":{"respondWith":"json","responseBody":"={{ $json }}","options":{}},"id":"a02edd3d-b2c7-41f7-ae26-750b10af1de4","name":"Acknowledge verified event","type":"n8n-nodes-base.respondToWebhook","typeVersion":1.4,"position":[520,0]}
+  ],
+  "connections":{"Verified event webhook":{"main":[[{"node":"Validate and format receipt","type":"main","index":0}]]},"Validate and format receipt":{"main":[[{"node":"Acknowledge verified event","type":"main","index":0}]]}},
+  "settings":{"executionOrder":"v1","saveDataSuccessExecution":"all","saveDataErrorExecution":"all"},"active":false,"pinData":{}
+}

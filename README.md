@@ -52,4 +52,3 @@ The project uses Next.js, TypeScript, CSS design tokens with Tailwind utilities,
 
 The production frontend was checked in Chromium at 320, 430 and 1440 px across all eight screens. The browser run covered both themes, multi-merchant checkout, a blocked checkout, the receipt and receive QR. Automated tests used mocked responses for wallet rejection, reverted Sepolia receipts, OpenAI and n8n. Live wallet signing and hosted credentials were outside that verification.
 
-
