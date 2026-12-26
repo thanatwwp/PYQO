@@ -23,7 +23,7 @@ const short=(value:string)=>value.slice(0,6)+'…'+value.slice(-4);
 const explorer=(hash:Hex)=>'https://sepolia.etherscan.io/tx/'+hash;
 const now=()=>new Date().toLocaleString('en-US',{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'});
 const testAmount=(amount:bigint|undefined)=>amount===undefined?'—':formatUSDC(amount)+' USDC';
-type Chat={role:'user'|'assistant';content:string;mode?:string;activity?:boolean;paperId?:string};
+type Chat={role:'user'|'assistant';content:string;mode?:string;activity?:boolean;paperId?:string;localRetry?:{query:string;id:string}};
 type LiveOrder={id:Hex;owner:Address;recipients:Address[];amounts:string[];total:string};
 type Pick={id:string;quantity:number};
 type IntegrationStatus={openai:boolean;n8n:boolean;discovery:boolean;dotProvider:'openai'|'n8n'|'local';accessTokenRequired:boolean;reviewerAuthorized:boolean};
@@ -321,7 +321,7 @@ export function Dashboard({screen}:{screen:Screen}){
      if(!cancel)await relay('executed',order,receipt.transactionHash);
    });
  }
- function ask(text:string){
+ function ask(text:string,localOrderId?:string){
    const message=text.trim();if(!message)return;
    void run(async()=>{
      setPrompt('');
@@ -334,12 +334,16 @@ export function Dashboard({screen}:{screen:Screen}){
          setChat(previous=>[...previous,{role:'assistant',mode:'Dot · Paper desk',content:'You can buy one to five whole units per paper order. Try “Buy 1 '+instrument.symbol+'”.'}]);
          return;
        }
-       const orderId=crypto.randomUUID();
+       const orderId=localOrderId??crypto.randomUUID();
+       let canRetryLocally=false;
        let source='Dot · Local paper desk';
        try{
-         if(token.trim()){
+         if(token.trim()&&!localOrderId){
            const response=await fetch('/api/discovery',{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+token.trim()},body:JSON.stringify({query:message,catalogMode:'paper'}),signal:AbortSignal.timeout(40000)});
-           if(!response.ok)throw Error('Hosted Dot could not process this paper order. Check reviewer access and try again.');
+           canRetryLocally=response.status===429||response.status>=500;
+           if(response.status===429)throw Error('The hosted model is rate limited. Try again shortly.');
+           if(response.status===401)throw Error('Verify your reviewer access in Settings, then try the order again.');
+           if(!response.ok)throw Error('Hosted Dot could not validate this order. Please try again.');
            const result=await response.json();
            const items=result.plan?.items;
            if(items?.length!==1||items[0].id!==instrument.id||items[0].quantity!==quantity)throw Error('The model response did not match your requested instrument and quantity. The order was declined.');
@@ -349,7 +353,7 @@ export function Dashboard({screen}:{screen:Screen}){
          setPaperFills(fills);
          const content='Filled your paper buy: '+quantity+' '+instrument.symbol+' '+unitsLabel(instrument.unit,quantity)+' at '+money(instrument.unitCents)+' paper USDC each. Total '+money(quantity*instrument.unitCents)+' paper USDC. Remaining paper cash: '+money(paperAccount(fills).cash)+'.';
          setChat(previous=>[...previous,{role:'assistant',mode:source,content,paperId:orderId}]);
-       }catch(error){setChat(previous=>[...previous,{role:'assistant',mode:'Dot · Paper desk',content:'No fill. '+errorMessage(error)}]);}
+       }catch(error){setChat(previous=>[...previous,{role:'assistant',mode:'Dot · Paper desk',content:'No fill. '+errorMessage(error),localRetry:canRetryLocally?{id:orderId,query:message}:undefined}]);}
        return;
      }
      const mentioned=instruments.find(item=>item.mention.test(message));
@@ -535,7 +539,7 @@ export function Dashboard({screen}:{screen:Screen}){
        <p>I compared two stores and found a combined cart with one USDC approval.</p>
        <div className="productGrid">{live?catalog.slice(0,3).map(product=><div className="product" key={product.id}><small>{product.merchant}</small><h3>{product.name}</h3><p className="muted">{product.detail}</p><div className="sectionHead"><strong className="mono">{testAmount(BigInt(product.amount))}</strong><button className="textLink" onClick={()=>setPick(previous=>previous.some(item=>item.id===product.id)?previous.map(item=>item.id===product.id?{...item,quantity:Math.min(5,item.quantity+1)}:item):[...previous,{id:product.id,quantity:1}])}>+ Add</button></div></div>):demoProducts.slice(0,2).map(product=><div className="product" key={product.id}><small>{product.merchant}</small><h3>{product.name}</h3><p className="muted">{product.detail}</p><div className="sectionHead"><strong className="mono">${money(product.cents)}</strong><button className="textLink" onClick={()=>changeCart(product,1)}>+ Add</button></div></div>)}</div>
      </Card>
-     <div className="stack" aria-live="polite">{chat.map((message,index)=><div className={'bubble '+message.role} key={index}>{message.mode&&<small>{message.mode}</small>}{message.content}{message.paperId&&<div className="actions"><Link className="textLink" href="/invest">View paper holdings</Link><button className="textLink" onClick={()=>{const receipt=paperEntries.find(item=>item.id===message.paperId);if(receipt)viewReceipt(receipt);}}>View fill receipt</button></div>}{message.activity&&<div><Link href="/activity" className="textLink">View Activity</Link></div>}</div>)}</div>
+     <div className="stack" aria-live="polite">{chat.map((message,index)=><div className={'bubble '+message.role} key={index}>{message.mode&&<small>{message.mode}</small>}{message.content}{message.localRetry&&!paperFills.some(fill=>fill.id===message.localRetry?.id)&&<button className="secondary" disabled={busy} onClick={()=>{if(message.localRetry)ask(message.localRetry.query,message.localRetry.id);}}>Fill this order using the local paper desk</button>}{message.paperId&&<div className="actions"><Link className="textLink" href="/invest">View paper holdings</Link><button className="textLink" onClick={()=>{const receipt=paperEntries.find(item=>item.id===message.paperId);if(receipt)viewReceipt(receipt);}}>View fill receipt</button></div>}{message.activity&&<div><Link href="/activity" className="textLink">View Activity</Link></div>}</div>)}</div>
      {proposal&&proposedLines.length>0&&<Card>
        {sectionHead('Dot’s proposed cart',<Badge>{proposal.catalogMode==='demo'?'Demo':'Sepolia'}</Badge>)}
        {proposedLines.map(line=><Pair key={line.id} label={line.merchant+' · '+line.name+' × '+line.quantity}>{testAmount(BigInt(line.units))}</Pair>)}
