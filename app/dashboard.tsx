@@ -2,7 +2,7 @@
 import Link from 'next/link';
 import {useRouter} from 'next/navigation';
 import {useEffect,useRef,useState,type FormEvent} from 'react';
-import {formatEther,type Address,type EIP1193Provider,type Hex} from 'viem';
+import {formatEther,type Address,type Hex} from 'viem';
 import {A,B,DEMO_AGENT,DEMO_OWNER,catalog,formatUSDC,parseUSDC} from '../lib/catalog.js';
 import {address,paymentAddress,randomOrder,walletApi,type Snapshot,type WalletApi} from '../lib/chain';
 import {assets,defaults,demoAddress,demoAmount,demoPolicy,demoProducts,groupCart,guardShopping,initialCart,money,seedActivity,totalOf,DEMO_CHECKOUT_FEE_CENTS,type Category,type Entry,type Line,type Status} from '../lib/demo';
@@ -12,6 +12,7 @@ import type {Screen} from '../lib/routes';
 import {Icon} from './icons';
 import {Chart,periods} from './portfolio-chart';
 import {connectMetaMask} from '../lib/connection';
+import {selectInjectedProvider,subscribeWalletEvents} from '../lib/injected-wallet';
 
 const navigation=[['home','Home'],['dot','Dot AI'],['invest','Invest'],['activity','Activity'],['key','PYQO Key']] as const;
 const dest=(id:Screen)=>id==='home'?'/':'/'+id;
@@ -25,7 +26,6 @@ type Pick={id:string;quantity:number};
 type DotProposal={catalogMode:'demo'|'sepolia';items:Pick[]};
 type FormKind='wallet'|'deposit'|'withdraw'|'send'|'scan'|'receive'|'payment'|'limits'|'merchant'|'pause'|'revoke'|'investment'|'receipt'|'execute'|'cancel'|'reset';
 type Dialog={kind:FormKind;entry?:Entry;order?:LiveOrder};
-type Provider=EIP1193Provider & {isMetaMask?:boolean;providers?:Provider[]};
 const names:Record<FormKind,string>={wallet:'Connected wallet',deposit:'Deposit USDC',withdraw:'Withdraw USDC',send:'Send USDC',scan:'QR scanner',receive:'My receive code',payment:'Review payment',limits:'Spending limits',merchant:'Merchant allowlist',pause:'Emergency pause',revoke:'Revoke agent',investment:'Review simulated investment',receipt:'Transaction receipt',execute:'Execute order',cancel:'Cancel order',reset:'Reset demo data'};
 const tone=(s:Status)=>s==='Completed'?'green':s==='Failed'?'red':s==='Pending'?'amber':s==='Cancelled'?'neutral':'purple';
 
@@ -44,9 +44,8 @@ function useStored<T,>(key:string,initial:T){
  useEffect(()=>{if(ready)try{localStorage.setItem('pyqo-stitch-'+key,JSON.stringify(value));}catch{}},[ready,key,value]);
  return [value,setValue] as const;
 }
-function provider():Provider|undefined{
- const injected=(window as Window & {ethereum?:Provider}).ethereum;
- return injected?.providers?.find(item=>item.isMetaMask)??injected;
+function provider(){
+ return selectInjectedProvider((window as Window & {ethereum?:unknown}).ethereum);
 }
 function getApi(){
  const injected=provider();
@@ -129,28 +128,35 @@ export function Dashboard({screen}:{screen:Screen}){
    update();media.addEventListener('change',update);return()=>media.removeEventListener('change',update);
  },[settings.theme]);
  useEffect(()=>{
-   setToken(sessionStorage.getItem('pyqo-access')??'');
+   try{setToken(sessionStorage.getItem('pyqo-access')??'');}catch{}
    fetch('/api/status').then(response=>response.json()).then(setService).catch(()=>{});
+ },[]);
+ useEffect(()=>{
+   if(!live)return;
    const injected=provider();
    if(!injected)return;
    let active=true;
    let eventVersion=0;
-   const changed=(list:Address[])=>{eventVersion++;if(active)setAccount(list[0]?address(list[0]):undefined);};
-   const network=(chain:Hex)=>{
+   const changed=(list:Address[])=>{
+     eventVersion++;
+     if(!active)return;
+     try{setAccount(Array.isArray(list)&&list[0]?address(list[0]):undefined);}
+     catch{setAccount(undefined);}
+   };
+   const network=(chain:string)=>{
      const revision=++eventVersion;
      if(chain!=='0xaa36a7'){if(active)setAccount(undefined);return;}
-     void injected.request({method:'eth_accounts'}).then(list=>{if(active&&revision===eventVersion)changed(list);}).catch(()=>{});
+     void Promise.resolve().then(()=>injected.request({method:'eth_accounts'})).then(list=>{if(active&&revision===eventVersion)changed(list);}).catch(()=>{});
    };
    const accounts=(list:Address[])=>{
      const revision=++eventVersion;
-     if(!list[0]){changed([]);return;}
-     void injected.request({method:'eth_chainId'}).then(chain=>{if(active&&revision===eventVersion)changed(chain==='0xaa36a7'?list:[]);}).catch(()=>{});
+     if(!Array.isArray(list)||!list[0]){changed([]);return;}
+     void Promise.resolve().then(()=>injected.request({method:'eth_chainId'})).then(chain=>{if(active&&revision===eventVersion)changed(chain==='0xaa36a7'?list:[]);}).catch(()=>{});
    };
-   injected.on('accountsChanged',accounts);
-   injected.on('chainChanged',network);
-   void injected.request({method:'eth_chainId'}).then(chain=>{if(eventVersion===0)network(chain);}).catch(()=>{});
-   return()=>{active=false;injected.removeListener('accountsChanged',accounts);injected.removeListener('chainChanged',network);};
- },[]);
+   const unsubscribe=subscribeWalletEvents(injected,accounts,network);
+   void Promise.resolve().then(()=>injected.request({method:'eth_chainId'})).then(chain=>{if(active&&eventVersion===0)network(chain);}).catch(()=>{});
+   return()=>{active=false;unsubscribe();};
+ },[live]);
  useEffect(()=>{
    let active=true;
    if(!owner||!live||!provider()){setSnapshot(undefined);return;}

@@ -46,7 +46,7 @@ export function paymentAddress(value:string):Address {
 export function randomOrder():Hex {
   return ('0x'+Array.from(crypto.getRandomValues(new Uint8Array(32)), n=>n.toString(16).padStart(2,'0')).join('')) as Hex;
 }
-export function walletApi(provider:EIP1193Provider) {
+export function walletApi(provider:Pick<EIP1193Provider,'request'>) {
   const transport=custom(provider,{retryCount:0});
   const wallet=createWalletClient({chain:sepolia,transport});
   const client=createPublicClient({chain:sepolia,transport});

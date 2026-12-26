@@ -5,8 +5,20 @@ import {makePlan,statusHandler,workflowHandler} from '../lib/backend.js';
 import {discoveryHandler} from '../lib/discovery.js';
 import {demoAmount,demoPolicy,guardShopping,groupCart,initialCart} from '../lib/demo.ts';
 import {walletApi,paymentAddress,abi,address} from '../lib/chain.ts';
+import {selectInjectedProvider,subscribeWalletEvents} from '../lib/injected-wallet.ts';
 import {encodeFunctionResult,toFunctionSelector} from 'viem';
 import {CONTRACT,USDC,DEMO_OWNER} from '../lib/catalog.js';
+
+test('an injected wallet without event methods cannot crash app setup',()=>{
+  const partial={request:async()=>[],providers:{unexpected:true}};
+  assert.equal(selectInjectedProvider(partial),partial);
+  assert.doesNotThrow(()=>subscribeWalletEvents(partial,()=>{},()=>{})());
+  const events=[];
+  const metaMask={isMetaMask:true,request:async()=>[],on(event){events.push('on:'+event);},removeListener(event){events.push('off:'+event);}};
+  assert.equal(selectInjectedProvider({...partial,providers:[null,partial,metaMask]}),metaMask);
+  subscribeWalletEvents(metaMask,()=>{},()=>{})();
+  assert.deepEqual(events,['on:accountsChanged','on:chainChanged','off:accountsChanged','off:chainChanged']);
+});
 
 test('cart groups merchant disbursements and enforces paused, cap, allowlist and balance checks',()=>{
   assert.deepEqual(groupCart(initialCart).map(item=>item.cents),[9900,4300]);
