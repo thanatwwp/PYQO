@@ -15,7 +15,7 @@ import {connectMetaMask,getApi,provider} from '../lib/connection';
 import {subscribeWalletEvents} from '../lib/injected-wallet';
 import {pilotProducts,pilotReadiness,pilotTotal} from '../lib/pilot';
 import {catalogReply} from '../lib/catalog-assistant';
-import {executePaperOrder,fillInstrument,groups,instruments,paperAccount,paperKey,parsePaperBuy,readFills,unitsLabel,type PaperFill} from '../lib/paper';
+import {costMicros,showQuantity,transactionMoney,executePaperOrder,fillInstrument,groups,instruments,paperAccount,paperKey,parsePaperBuy,readFills,unitsLabel,type PaperFill} from '../lib/paper';
 
 const navigation=[['home','Home'],['dot','Dot AI'],['invest','Invest'],['activity','Activity'],['key','PYQO Key']] as const;
 const dest=(id:Screen)=>id==='home'?'/':'/'+id;
@@ -65,7 +65,7 @@ function Allocation({holdings,total}:{holdings:ReturnType<typeof portfolioHoldin
  <div className="legend">{holdings.map(item=><span key={item.symbol}><i style={{background:item.color}}/>{item.symbol} <b className="mono">{(item.cents/total*100).toFixed(0)}%</b></span>)}</div></>;
 }
 function EntryRow({entry,onClick}:{entry:Entry;onClick:()=>void}){
- return <button className="entry" onClick={onClick}><span className={'entryIcon '+tone(entry.status)}><Icon name={entry.category==='Orders'?'bag':entry.category==='Investments'?'invest':entry.status==='Failed'?'alert':'wallet'}/></span><span className="entryInfo"><strong>{entry.name}</strong><small>{entry.date} · {entry.category}</small></span><span className="entryEnd"><strong className="mono">{entry.cents<0?'+':''}${money(Math.abs(entry.cents))}</strong><Badge tone={tone(entry.status)}>{entry.status}</Badge></span></button>;
+ return <button className="entry" onClick={onClick}><span className={'entryIcon '+tone(entry.status)}><Icon name={entry.category==='Orders'?'bag':entry.category==='Investments'?'invest':entry.status==='Failed'?'alert':'wallet'}/></span><span className="entryInfo"><strong>{entry.name}</strong><small>{entry.date} · {entry.category}</small></span><span className="entryEnd"><strong className="mono">{entry.cents<0?'+':''}${transactionMoney(Math.abs(entry.cents))}</strong><Badge tone={tone(entry.status)}>{entry.status}</Badge></span></button>;
 }
 
 export function Dashboard({screen}:{screen:Screen}){
@@ -78,6 +78,8 @@ export function Dashboard({screen}:{screen:Screen}){
  const [entries,setEntries]=useStored('activity',seedActivity);
  const [pendingInvest,setPendingInvest]=useStored('proposal',true);
  const [chat,setChat]=useStored<Chat[]>('chat',[]);
+ const [paperSize,setPaperSize]=useState('1');
+ const [paperBasis,setPaperBasis]=useState('units');
  const [paperFills,setPaperFills]=useState<PaperFill[]>([]);
  const [selectedInstrument,setSelectedInstrument]=useState(instruments[0]);
  useEffect(()=>{
@@ -86,9 +88,11 @@ export function Dashboard({screen}:{screen:Screen}){
    return ()=>window.removeEventListener('storage',sync);
  },[]);
  const paper=paperAccount(paperFills);
+ const buyCommand='Buy '+paperSize.trim()+(paperBasis==='cash'?' USDC of ':' ')+selectedInstrument.symbol;
+ const ticket=/^(?:\d+(?:\.\d+)?|\.\d+)$/.test(paperSize.trim())?parsePaperBuy(buyCommand):null;
  const paperEntries:Entry[]=paperFills.map(fill=>({
-   id:fill.id,name:fillInstrument(fill).symbol+' paper buy · '+fill.quantity+' '+unitsLabel(fillInstrument(fill).unit,fill.quantity),date:new Date(fill.time).toLocaleString(),
-   category:'Investments',status:'Completed',cents:fill.quantity*fill.unitCents,
+   id:fill.id,name:fillInstrument(fill).symbol+' paper buy · '+showQuantity(fill.quantity)+' '+unitsLabel(fillInstrument(fill).unit,fill.quantity),date:new Date(fill.time).toLocaleString(),
+   category:'Investments',status:'Completed',cents:costMicros(fill.quantity,fill.unitCents)/10000,
    detail:fill.source+' · Filled at '+money(fill.unitCents)+' paper USDC per '+fillInstrument(fill).unit+' · Order '+fill.id
  }));
  const [pick,setPick]=useStored<Pick[]>('test-plan',[]);
@@ -331,7 +335,7 @@ export function Dashboard({screen}:{screen:Screen}){
      if(paperOrder){
        const {quantity,instrument}=paperOrder;
        if(!quantity){
-         setChat(previous=>[...previous,{role:'assistant',mode:'Dot · Paper desk',content:'You can buy one to five whole units per paper order. Try “Buy 1 '+instrument.symbol+'”.'}]);
+         setChat(previous=>[...previous,{role:'assistant',mode:'Dot · Paper desk',content:'Enter up to 5 units with up to 8 decimal places, or a USDC budget with up to 6 decimals. Try “Buy 1 '+instrument.symbol+'”.'}]);
          return;
        }
        const orderId=localOrderId??crypto.randomUUID();
@@ -351,7 +355,7 @@ export function Dashboard({screen}:{screen:Screen}){
          }
          const fills=await executePaperOrder(orderId,quantity,source,instrument.id);
          setPaperFills(fills);
-         const content='Filled your paper buy: '+quantity+' '+instrument.symbol+' '+unitsLabel(instrument.unit,quantity)+' at '+money(instrument.unitCents)+' paper USDC each. Total '+money(quantity*instrument.unitCents)+' paper USDC. Remaining paper cash: '+money(paperAccount(fills).cash)+'.';
+         const content='Filled your paper buy: '+showQuantity(quantity)+' '+instrument.symbol+' '+unitsLabel(instrument.unit,quantity)+' at '+money(instrument.unitCents)+' paper USDC each. Total '+transactionMoney(costMicros(quantity,instrument.unitCents)/10000)+' paper USDC. Remaining paper cash: '+transactionMoney(paperAccount(fills).cash)+'.';
          setChat(previous=>[...previous,{role:'assistant',mode:source,content,paperId:orderId}]);
        }catch(error){setChat(previous=>[...previous,{role:'assistant',mode:'Dot · Paper desk',content:'No fill. '+errorMessage(error),localRetry:canRetryLocally?{id:orderId,query:message}:undefined}]);}
        return;
@@ -367,7 +371,7 @@ export function Dashboard({screen}:{screen:Screen}){
        const fill=paperFills.find(item=>mentioned?fillInstrument(item).id===mentioned.id:item.id===lastReply?.paperId);
        if(fill){
          const item=fillInstrument(fill);
-         setChat(previous=>[...previous,{role:'assistant',mode:'Order tracking',paperId:fill.id,content:'Filled: '+fill.quantity+' '+item.symbol+' '+unitsLabel(item.unit,fill.quantity)+'. Order '+fill.id+'.'}]);
+         setChat(previous=>[...previous,{role:'assistant',mode:'Order tracking',paperId:fill.id,content:'Filled: '+showQuantity(fill.quantity)+' '+item.symbol+' '+unitsLabel(item.unit,fill.quantity)+'. Order '+fill.id+'.'}]);
          return;
        }
        if(mentioned){setChat(previous=>[...previous,{role:'assistant',mode:'Order tracking',content:'No '+mentioned.symbol+' paper fill is recorded in this browser.'}]);return;}
@@ -550,7 +554,10 @@ export function Dashboard({screen}:{screen:Screen}){
      <Card>{sectionHead('Paper trading',<Badge>Simulation</Badge>)}
        <Field label="Paper instrument"><select value={selectedInstrument.id} onChange={event=>setSelectedInstrument(instruments.find(item=>item.id===event.target.value)??instruments[0])}>{groups.map(group=><optgroup key={group} label={group}>{instruments.filter(item=>item.group===group).map(item=><option key={item.id} value={item.id}>{item.name} ({item.symbol})</option>)}</optgroup>)}</select></Field>
        <p className="muted">Fixed demo price · {money(selectedInstrument.unitCents)} paper USDC per {selectedInstrument.unit}. Buy commands fill immediately.</p>
-       <button className="secondary" disabled={busy} onClick={()=>ask('Buy 1 '+selectedInstrument.symbol)}>Buy 1 {selectedInstrument.symbol} paper {selectedInstrument.unit}</button>
+       <Field label="Size order by"><select value={paperBasis} onChange={event=>setPaperBasis(event.target.value)}><option value="units">Asset quantity</option><option value="cash">Paper USDC budget</option></select></Field>
+       <Field label={paperBasis==='cash'?'Budget (paper USDC)':'Asset quantity'}><input inputMode="decimal" value={paperSize} onChange={event=>setPaperSize(event.target.value)}/></Field>
+       {ticket?.quantity?<Pair label="Order total">{transactionMoney(costMicros(ticket.quantity,selectedInstrument.unitCents)/10000)} paper USDC</Pair>:<p className="muted">Enter a positive amount for up to 5 units. Quantity supports 8 decimals and USDC supports 6.</p>}
+       <button className="secondary" disabled={busy||!ticket?.quantity} onClick={()=>ask(buyCommand)}>Buy {ticket?.quantity?showQuantity(ticket.quantity):''} {selectedInstrument.symbol} paper {unitsLabel(selectedInstrument.unit,ticket?.quantity??1)}</button>
      </Card>
      <form className="prompt" onSubmit={event=>{event.preventDefault();ask(prompt);}}><input aria-label="Ask Dot AI" value={prompt} onChange={event=>setPrompt(event.target.value)} maxLength={1200} placeholder="Ask Dot to compare products or track an order…"/><button className="round primary" aria-label="Send prompt" disabled={busy||!prompt.trim()}><Icon name="send" size={17}/></button></form>
      {busy&&<p className="muted" role="status">Dot is preparing a reply…</p>}
@@ -571,8 +578,8 @@ export function Dashboard({screen}:{screen:Screen}){
    </div>
  </div>;
  const invest=()=> <>
-   <Card>{sectionHead('Paper trading account',<Badge>Simulation</Badge>)}<Pair label="Paper buying power">{money(paper.cash)} USDC</Pair>
-     {instruments.filter(item=>paper.positions[item.id]).map(item=><Pair key={item.id} label={item.name+' · '+item.symbol}>{paper.positions[item.id]} {unitsLabel(item.unit,paper.positions[item.id])}</Pair>)}
+   <Card>{sectionHead('Paper trading account',<Badge>Simulation</Badge>)}<Pair label="Paper buying power">{transactionMoney(paper.cash)} USDC</Pair>
+     {instruments.filter(item=>paper.positions[item.id]).map(item=><Pair key={item.id} label={item.name+' · '+item.symbol}>{showQuantity(paper.positions[item.id])} {unitsLabel(item.unit,paper.positions[item.id])}</Pair>)}
      <p className="muted">Starting cash 1,000.00 paper USDC · Fixed demo quotes</p><Link className="textLink" href="/dot">Place an order with Dot</Link></Card>
    <div className="grid">
      <Card>{sectionHead('Total portfolio value',<div className="segmented">{(Object.keys(periods) as Array<keyof typeof periods>).map(item=><button key={item} aria-pressed={period===item} onClick={()=>setPeriod(item)}>{item}</button>)}</div>)}<div className="balance mono">${money(portfolioTotal)}</div><p className="muted">Simulated performance · {period}</p><Chart period={period}/><Allocation holdings={holdings} total={portfolioTotal}/></Card>
@@ -706,7 +713,7 @@ export function Dashboard({screen}:{screen:Screen}){
    </div>;
    if(kind==='receipt'&&currentReceipt)return <div className="stack">
      <div className="sectionHead"><h3>{currentReceipt.name}</h3><Badge tone={tone(currentReceipt.status)}>{currentReceipt.status}</Badge></div>
-     <Pair label="Date">{currentReceipt.date}</Pair><Pair label="Type">{currentReceipt.category}</Pair><Pair label="USDC amount"><span className="mono">${money(Math.abs(currentReceipt.cents))}</span></Pair>
+     <Pair label="Date">{currentReceipt.date}</Pair><Pair label="Type">{currentReceipt.category}</Pair><Pair label="USDC amount"><span className="mono">${transactionMoney(Math.abs(currentReceipt.cents))}</span></Pair>
      <Pair label="Network fee">{currentReceipt.gasWei?formatEther(BigInt(currentReceipt.gasWei))+' Sepolia ETH':currentReceipt.fee===undefined?'—':money(currentReceipt.fee)+' USDC (demo)'}</Pair><p className="muted">{currentReceipt.detail}</p>
      {currentReceipt.hash?<a className="secondary full" href={explorer(currentReceipt.hash)} target="_blank" rel="noreferrer">View on Sepolia Etherscan <Icon name="link" size={15}/></a>:<Badge>Demo receipt</Badge>}
    </div>;

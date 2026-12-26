@@ -9,7 +9,7 @@ The demo takes a shopping request, validates a multi-merchant proposal from n8n 
 
 ### Let Dot fill a paper order
 
-The paper desk supports stocks (NVDA, AAPL, MSFT, AMZN, GOOGL, TSLA, META, AMD), commodities (gold by the gram, silver by the troy ounce, WTI crude oil by the barrel, copper by the pound), and crypto (BTC, ETH, SOL, BNB, XRP, ADA, DOGE). Select an instrument in Dot to see its fixed fictional quote, or enter a command such as **Buy 1 Microsoft share**, **Buy 2 grams of gold**, or **Buy 1 Bitcoin**. Orders accept one to five whole units and draw on a single paper cash balance.
+The paper desk supports stocks (NVDA, AAPL, MSFT, AMZN, GOOGL, TSLA, META, AMD), commodities (gold by the gram, silver by the troy ounce, WTI crude oil by the barrel, copper by the pound), and crypto (BTC, ETH, SOL, BNB, XRP, ADA, DOGE). Select an instrument in Dot to see its fixed fictional quote, or enter a command such as **Buy 1 Microsoft share**, **Buy 2 grams of gold**, or **Buy 1 Bitcoin**. Try **Buy $0.01 of Bitcoin** or **Buy 0.001 NVDA shares**. The paper ticket accepts an asset quantity (up to 5 units, 8 decimal places) or a USDC budget (6 decimal places). Budget orders round quantity down to fit. Settlement rounds up to the nearest 0.000001 paper USDC. All instruments draw on one paper cash balance.
 
 Open [Dot](https://pyqo.vercel.app/dot) and type **Buy 1 NVIDIA stock**. A fresh browser starts with 1,000.00 paper USDC. Dot fills one NVDA share at a fixed demo quote of 100.00 and shows the remaining 900.00. Open **View fill receipt** and **View paper holdings**. Activity also records the fill. This works in both Demo and Sepolia mode using a browser-local paper account.
 
