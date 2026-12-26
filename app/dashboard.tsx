@@ -25,6 +25,12 @@ const testAmount=(amount:bigint|undefined)=>amount===undefined?'—':formatUSDC(
 type Chat={role:'user'|'assistant';content:string;mode?:string;activity?:boolean};
 type LiveOrder={id:Hex;owner:Address;recipients:Address[];amounts:string[];total:string};
 type Pick={id:string;quantity:number};
+type IntegrationStatus={openai:boolean;n8n:boolean;discovery:boolean;dotProvider:'openai'|'n8n'|'local';accessTokenRequired:boolean;reviewerAuthorized:boolean};
+async function loadIntegrationStatus(value:string):Promise<IntegrationStatus>{
+ const response=await fetch('/api/status',{headers:value?{Authorization:'Bearer '+value}:{},cache:'no-store',signal:AbortSignal.timeout(10000)});
+ if(!response.ok)throw Error('Could not check integration access. Please try again.');
+ return response.json();
+}
 type DotProposal={catalogMode:'demo'|'sepolia';items:Pick[]};
 type FormKind='wallet'|'deposit'|'withdraw'|'send'|'scan'|'receive'|'payment'|'limits'|'merchant'|'pause'|'revoke'|'investment'|'receipt'|'execute'|'cancel'|'reset';
 type Dialog={kind:FormKind;entry?:Entry;order?:LiveOrder;preset?:string};
@@ -87,7 +93,8 @@ export function Dashboard({screen}:{screen:Screen}){
  const [notice,setNotice]=useState<{text:string;error?:boolean}>();
  const [hash,setHash]=useState<Hex>();
  const [token,setToken]=useState('');
- const [service,setService]=useState<{openai:boolean;n8n:boolean;discovery:boolean;dotProvider?:'openai'|'n8n'|'local'}>({openai:false,n8n:false,discovery:false});
+ const [service,setService]=useState<IntegrationStatus>();
+ const [statusFailed,setStatusFailed]=useState(false);
  const [category,setCategory]=useState<'All'|Category>('All');
  const [status,setStatus]=useState<'All statuses'|Status>('All statuses');
  const [period,setPeriod]=useState<keyof typeof periods>('1M');
@@ -125,8 +132,11 @@ export function Dashboard({screen}:{screen:Screen}){
    update();media.addEventListener('change',update);return()=>media.removeEventListener('change',update);
  },[settings.theme]);
  useEffect(()=>{
-   try{setToken(sessionStorage.getItem('pyqo-access')??'');}catch{}
-   fetch('/api/status').then(response=>response.json()).then(setService).catch(()=>{});
+   let active=true;
+   let saved='';
+   try{saved=sessionStorage.getItem('pyqo-access')??'';setToken(saved);}catch{}
+   loadIntegrationStatus(saved).then(result=>{if(active)setService(result);}).catch(()=>{if(active)setStatusFailed(true);});
+   return()=>{active=false;};
  },[]);
  useEffect(()=>{
    if(!live)return;
@@ -184,7 +194,7 @@ export function Dashboard({screen}:{screen:Screen}){
    setTestEntries(previous=>[{id:receipt.transactionHash,name,category,status,cents,date:now(),detail:'Confirmed on Ethereum Sepolia',hash:receipt.transactionHash,gasWei:String(receipt.gasUsed*receipt.effectiveGasPrice),owner},...previous]);
  }
  async function relay(event:'approved'|'executed',order:LiveOrder,txHash:Hex){
-   if(!service.n8n)return;
+   if(!service?.n8n)return;
    try{
      const response=await fetch('/api/workflow',{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+token},body:JSON.stringify({event,txHash,user:order.owner,orderId:order.id})});
      if(!response.ok)throw Error();
@@ -306,10 +316,11 @@ export function Dashboard({screen}:{screen:Screen}){
        return;
      }
      const catalogMode=live?'sepolia':'demo';
-     const dotProvider=service.dotProvider??(service.openai?'openai':service.discovery?'n8n':'local');
-     if(token.trim()&&dotProvider!=='local'){
+     const integration=service??(token.trim()?await loadIntegrationStatus(token).catch(()=>undefined):undefined);
+     const dotProvider=integration?.dotProvider??'local';
+     if((token.trim()||integration?.accessTokenRequired===false)&&dotProvider!=='local'){
        try{
-         const response=await fetch(dotProvider==='openai'?'/api/dot':'/api/discovery',{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+token.trim()},body:JSON.stringify({message,query:message,catalogMode,history:chat.slice(-6).map(({role,content})=>({role,content:content.slice(0,1500)}))}),signal:AbortSignal.timeout(18000)});
+         const response=await fetch(dotProvider==='openai'?'/api/dot':'/api/discovery',{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+token.trim()},body:JSON.stringify({message,query:message,catalogMode,history:chat.slice(-6).map(({role,content})=>({role,content:content.slice(0,1500)}))}),signal:AbortSignal.timeout(40000)});
          const result=await response.json();
          if(!response.ok||typeof result.answer!=='string'||!Array.isArray(result.plan?.items))throw Error('Hosted Dot is unavailable.');
          const items:Pick[]=result.plan.items.map((item:{id:string;quantity:number})=>({id:item.id,quantity:item.quantity}));
@@ -588,7 +599,24 @@ export function Dashboard({screen}:{screen:Screen}){
    <Card className="profile"><span className="avatar">{settings.profile.split(' ').map(part=>part[0]).slice(0,2).join('')||'P'}</span><div><h2>{settings.profile}</h2><p className="muted mono">{live?(account?short(account)+' · Ethereum Sepolia':'Disconnected wallet'):short(demoAddress)+' · Base Sepolia (Demo)'}</p><Badge tone="green">{live?'Sepolia mode':'Passkey Demo Verified'}</Badge></div></Card>
    <Card>{sectionHead('Appearance & Display')}<Field label="Display name"><input value={settings.profile} maxLength={48} onChange={event=>setSettings(previous=>({...previous,profile:event.target.value}))}/></Field><p className="muted">Theme mode</p><div className="segmented settingsThemes">{['light','dark','system'].map(theme=><button key={theme} aria-pressed={settings.theme===theme} onClick={()=>setSettings(previous=>({...previous,theme}))}>{theme}</button>)}</div><Pair label="Primary currency">USD ($)</Pair></Card>
    <Card>{sectionHead('Notifications & Demo Data')}{([['alerts','Approval Queue Alerts'],['warnings','Safeguard Cap Warnings']] as const).map(([id,label])=><label key={id} className="toggleRow"><span>{label}<small>Show on the Home screen</small></span><input type="checkbox" checked={settings[id]} onChange={event=>setSettings(previous=>({...previous,[id]:event.target.checked}))}/></label>)}<div className="actions"><button className="secondary" onClick={()=>open('reset')}>Reset Demo Data</button><Link href="/onboarding" className="primary">Replay Onboarding</Link></div></Card>
-   <Card>{sectionHead('Integration access')}<p className="muted">OpenAI {service.openai?'configured':'unconfigured'} · n8n {service.n8n?'configured':'unconfigured'}</p><form className="stack" onSubmit={event=>{event.preventDefault();const value=String(new FormData(event.currentTarget).get('token')??'');sessionStorage.setItem('pyqo-access',value);setToken(value);info('Access token saved for this browser session.');}}><Field label="Demo access token"><input type="password" name="token" defaultValue={token} autoComplete="off"/></Field><button className="secondary">Save access token</button></form></Card>
+   <Card>{sectionHead('Integration access')}
+     <p className="muted">{!service?(statusFailed?'Integration status unavailable.':'Checking integration status…'):service.dotProvider==='n8n'?(service.discovery?'Dot shopping via n8n is configured.':'Dot shopping needs an n8n discovery webhook.'):service.dotProvider==='openai'?'Dot shopping uses OpenAI.':'Dot shopping uses the local catalog.'}</p>
+     {service?.reviewerAuthorized&&<p>Reviewer access verified. <Link className="textLink" href="/dot">Open Dot AI Shopping</Link></p>}
+     <form className="stack" onSubmit={event=>{
+       event.preventDefault();
+       const form=event.currentTarget;
+       const value=String(new FormData(form).get('token')??'').trim();
+       void run(async()=>{
+         const result=await loadIntegrationStatus(value);
+         if(!result.reviewerAuthorized)throw Error('That reviewer token was not accepted. Paste the PYQO reviewer token and try again.');
+         sessionStorage.setItem('pyqo-access',value);
+         setToken(value);setService(result);setStatusFailed(false);form.reset();info('Reviewer token verified and saved for this tab.');
+       });
+     }}>
+       <Field label="Demo access token"><input type="password" name="token" placeholder="Paste the PYQO reviewer token" autoComplete="off" required/></Field>
+       <button className="secondary" disabled={busy||(!service&&!statusFailed)}>{busy?'Verifying…':'Save access token'}</button>
+     </form>
+   </Card>
  </>;
  const slides=[['bag','Shop across merchants in one USDC approval.','Ask Dot to compare products and prepare one order for multiple stores.'],['invest','Explore allocations for your USDC.','Build a multi-asset allocation in the simulated portfolio.'],['key','Programmable safeguards on every action.','Set spending caps and merchant permissions before approving an order.']];
  const onboarding=()=> <div className="grid">
