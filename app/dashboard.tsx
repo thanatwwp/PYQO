@@ -4,15 +4,15 @@ import {useRouter} from 'next/navigation';
 import {useEffect,useRef,useState,type FormEvent} from 'react';
 import {formatEther,type Address,type Hex} from 'viem';
 import {A,B,DEMO_AGENT,DEMO_OWNER,catalog,formatUSDC,parseUSDC} from '../lib/catalog.js';
-import {address,paymentAddress,randomOrder,walletApi,type Snapshot,type WalletApi} from '../lib/chain';
+import {address,paymentAddress,randomOrder,type Snapshot,type WalletApi} from '../lib/chain';
 import {assets,defaults,demoAddress,demoAmount,demoPolicy,demoProducts,groupCart,guardShopping,initialCart,money,seedActivity,totalOf,DEMO_CHECKOUT_FEE_CENTS,type Category,type Entry,type Line,type Status} from '../lib/demo';
 import {Badge,Card,Field,Modal,Pair} from './ui';
 import {ReceiveCode,Scanner} from './scanner';
 import type {Screen} from '../lib/routes';
 import {Icon} from './icons';
 import {Chart,periods} from './portfolio-chart';
-import {connectMetaMask} from '../lib/connection';
-import {selectInjectedProvider,subscribeWalletEvents} from '../lib/injected-wallet';
+import {connectMetaMask,getApi,provider} from '../lib/connection';
+import {subscribeWalletEvents} from '../lib/injected-wallet';
 import {pilotProducts,pilotReadiness,pilotTotal} from '../lib/pilot';
 import {catalogReply} from '../lib/catalog-assistant';
 
@@ -45,14 +45,6 @@ function useStored<T,>(key:string,initial:T){
  },[key]);
  useEffect(()=>{if(ready)try{localStorage.setItem('pyqo-stitch-'+key,JSON.stringify(value));}catch{}},[ready,key,value]);
  return [value,setValue] as const;
-}
-function provider(){
- return selectInjectedProvider((window as Window & {ethereum?:unknown}).ethereum);
-}
-function getApi(){
- const injected=provider();
- if(!injected)throw Error('MetaMask is unavailable. Install or unlock it, then try again.');
- return walletApi(injected);
 }
 function errorMessage(value:unknown){
  if(value instanceof Error){
@@ -371,7 +363,7 @@ export function Dashboard({screen}:{screen:Screen}){
      if(kind==='deposit'||kind==='withdraw'){
        const amount=parseUSDC(raw);
        const wallet=await api.snapshot(customer,[]);
-       if(kind==='deposit'&&wallet.walletBalance<amount)throw Error('Insufficient wallet test USDC.');
+       if(kind==='deposit'&&wallet.walletBalance<amount)throw Error('Your wallet has '+testAmount(wallet.walletBalance)+' on Sepolia. Add test USDC or enter a smaller deposit.');
        if(kind==='withdraw'&&wallet.balance<amount)throw Error('Insufficient deposited test USDC.');
        if(kind==='deposit'&&wallet.allowance<amount){
          const approval=await api.approve(customer,amount,pendingHash);
@@ -650,7 +642,8 @@ export function Dashboard({screen}:{screen:Screen}){
    </div>;
    if(kind==='reset')return <div className="stack"><p>Reset demo balances, cart, activity and safeguards to their initial values?</p><button className="danger full" onClick={()=>{setDemoBalance(1248050);setPolicy(demoPolicy);setCart(initialCart);setEntries(seedActivity);setPendingInvest(true);setWatch(['ETH','SOL']);setChat([]);close();info('Demo data reset.');}}>Reset demo</button></div>;
    return <form className="stack" onSubmit={amountForm}>
-     {walletRequired&&<p className="notice">Connect MetaMask to perform this action on Sepolia.</p>}
+     {live&&kind==='deposit'&&<><Pair label="Wallet test USDC">{testAmount(snapshot?.walletBalance)}</Pair><p className="muted">Sepolia ETH pays the network fee. The deposit uses test USDC.</p><a className="textLink" href="https://faucet.circle.com/" target="_blank" rel="noreferrer">Get test USDC on Ethereum Sepolia</a></>}
+     {live&&(walletRequired||snapshotFailed||notice?.text.includes('Switch MetaMask'))&&<button type="button" className="secondary" disabled={busy} onClick={()=>void run(async()=>{setAccount(await connectMetaMask());setMode('live');setSnapshotRetry(value=>value+1);info('Connected to Ethereum Sepolia. Review your amount to continue.');})}>Connect MetaMask on Sepolia</button>}
      {(kind==='deposit'||kind==='withdraw')&&<><p className="muted">{live?(kind==='deposit'?'Depositing may require an exact USDC allowance approval in MetaMask.':'Withdraw test USDC from your PYQO balance to your wallet.'):'Practice this action with simulated USDC.'}</p><Field label="Amount (USDC)"><input name="amount" inputMode="decimal" defaultValue={dialog.preset} placeholder="0.00" required/></Field></>}
      {kind==='limits'&&<>{live&&<Field label="Authorized agent address"><input name="agent" defaultValue={snapshot&&!inactiveAgent?snapshot.agent:''} placeholder="0x…" required/></Field>}<Field label="Per-order cap (USDC)"><input name="perOrder" inputMode="decimal" defaultValue={live?(dialog.preset??(snapshot?formatUSDC(snapshot.maxOrder):'')):policy.perOrder/100} required/></Field><Field label="Daily cap (USDC)"><input name="perDay" inputMode="decimal" defaultValue={live?(dialog.preset??(snapshot?formatUSDC(snapshot.maxDay):'')):policy.perDay/100} required/></Field></>}
      {kind==='merchant'&&<><Field label={live?'Merchant wallet address':'Merchant name'}><input name="merchant" list="merchant-list" defaultValue={dialog.preset} required/><datalist id="merchant-list">{(live?liveMerchantList:[...new Set([...demoProducts.map(item=>item.merchant),...policy.merchants])]).map(item=><option value={item} key={item}/>)}</datalist></Field><Field label="Permission"><select name="permission"><option value="allow">Allow</option><option value="block">Block</option></select></Field></>}

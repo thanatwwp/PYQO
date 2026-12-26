@@ -12,6 +12,21 @@ export function selectInjectedProvider(value:unknown):InjectedProvider|undefined
   return providers.find(candidate=>candidate.isMetaMask)??(isProvider(root)?root:providers[0]);
 }
 
+// MetaMask announces its provider even when another extension owns window.ethereum.
+export function discoverMetaMask(host:EventTarget & {ethereum?:unknown}):InjectedProvider|undefined{
+  let announced:InjectedProvider|undefined;
+  const announce=(event:Event)=>{
+    const detail=(event as CustomEvent).detail;
+    if(detail?.info?.rdns==='io.metamask'&&typeof detail.provider?.request==='function')announced=detail.provider;
+  };
+  host.addEventListener('eip6963:announceProvider',announce);
+  try{host.dispatchEvent(new Event('eip6963:requestProvider'));}
+  finally{host.removeEventListener('eip6963:announceProvider',announce);}
+  if(announced)return announced;
+  const legacy=selectInjectedProvider(host.ethereum);
+  return legacy?.isMetaMask?legacy:undefined;
+}
+
 export function subscribeWalletEvents(
   provider:InjectedProvider,
   accounts:EIP1193EventMap['accountsChanged'],
