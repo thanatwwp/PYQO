@@ -13,6 +13,7 @@ import {Icon} from './icons';
 import {Chart,periods} from './portfolio-chart';
 import {connectMetaMask} from '../lib/connection';
 import {selectInjectedProvider,subscribeWalletEvents} from '../lib/injected-wallet';
+import {pilotProducts,pilotReadiness,pilotTotal} from '../lib/pilot';
 
 const navigation=[['home','Home'],['dot','Dot AI'],['invest','Invest'],['activity','Activity'],['key','PYQO Key']] as const;
 const dest=(id:Screen)=>id==='home'?'/':'/'+id;
@@ -25,7 +26,7 @@ type LiveOrder={id:Hex;owner:Address;recipients:Address[];amounts:string[];total
 type Pick={id:string;quantity:number};
 type DotProposal={catalogMode:'demo'|'sepolia';items:Pick[]};
 type FormKind='wallet'|'deposit'|'withdraw'|'send'|'scan'|'receive'|'payment'|'limits'|'merchant'|'pause'|'revoke'|'investment'|'receipt'|'execute'|'cancel'|'reset';
-type Dialog={kind:FormKind;entry?:Entry;order?:LiveOrder};
+type Dialog={kind:FormKind;entry?:Entry;order?:LiveOrder;preset?:string};
 const names:Record<FormKind,string>={wallet:'Connected wallet',deposit:'Deposit USDC',withdraw:'Withdraw USDC',send:'Send USDC',scan:'QR scanner',receive:'My receive code',payment:'Review payment',limits:'Spending limits',merchant:'Merchant allowlist',pause:'Emergency pause',revoke:'Revoke agent',investment:'Review simulated investment',receipt:'Transaction receipt',execute:'Execute order',cancel:'Cancel order',reset:'Reset demo data'};
 const tone=(s:Status)=>s==='Completed'?'green':s==='Failed'?'red':s==='Pending'?'amber':s==='Cancelled'?'neutral':'purple';
 
@@ -81,7 +82,9 @@ export function Dashboard({screen}:{screen:Screen}){
  const [testEntries,setTestEntries]=useStored<Entry[]>('live-activity',[]);
  const [watch,setWatch]=useStored<string[]>('watch',['ETH','SOL']);
  const [account,setAccount]=useState<Address>();
- const [snapshot,setSnapshot]=useState<Snapshot>();
+ const [walletSnapshot,setSnapshot]=useState<{owner:Address;merchants:string[];data:Snapshot}>();
+ const [snapshotRetry,setSnapshotRetry]=useState(0);
+ const [snapshotFailed,setSnapshotFailed]=useState(false);
  const [mode,setMode]=useStored<'demo'|'live'>('mode','demo');
  const [liveMerchantList,setLiveMerchantList]=useStored<string[]>('live-merchants',[A,B]);
  const [orderStates,setOrderStates]=useState<Record<string,Status>>({});
@@ -106,8 +109,9 @@ export function Dashboard({screen}:{screen:Screen}){
  const [slide,setSlide]=useState(0);
  const [fixture,setFixture]=useState('Passkey Demo');
  const [copied,setCopied]=useState(false);
- const live=mode==='live';
+ const live=screen==='pilot'||mode==='live';
  const owner=account?.toLowerCase()===DEMO_AGENT?address(DEMO_OWNER):account;
+ const snapshot=walletSnapshot&&walletSnapshot.owner===owner&&walletSnapshot.merchants===liveMerchantList?walletSnapshot.data:undefined;
  const navScreen=screen==='checkout'?'dot':screen;
  const currentEntries=live?testEntries.filter(entry=>!!owner&&owner.toLowerCase()===entry.owner?.toLowerCase()):entries;
  const thisOrders=owner?liveOrders.filter(order=>order.owner.toLowerCase()===owner.toLowerCase()):[];
@@ -119,8 +123,8 @@ export function Dashboard({screen}:{screen:Screen}){
  const demoApproved=entries.find(entry=>entry.id==='cart'&&entry.status==='Approved');
  const checkoutFee=DEMO_CHECKOUT_FEE_CENTS;
  const currentReceipt=dialog?.entry;
- const title={home:'Home',dot:'Dot AI Shopping',invest:'Portfolio & AI Proposals',activity:'Unified Activity',key:'PYQO Key · Safeguards',checkout:'Multi-Merchant Checkout',settings:'Profile & Settings',onboarding:'Get started'}[screen];
- const mobileTitle={home:'PYQO',dot:'Dot AI',invest:'Invest',activity:'Activity',key:'PYQO Key',checkout:title,settings:title,onboarding:'PYQO'}[screen];
+ const title={home:'Home',dot:'Dot AI Shopping',invest:'Portfolio & AI Proposals',activity:'Unified Activity',key:'PYQO Key · Safeguards',checkout:'Multi-Merchant Checkout',settings:'Profile & Settings',onboarding:'Get started',pilot:'Sepolia Checkout Pilot'}[screen];
+ const mobileTitle={home:'PYQO',dot:'Dot AI',invest:'Invest',activity:'Activity',key:'PYQO Key',checkout:title,settings:title,onboarding:'PYQO',pilot:title}[screen];
 
  useEffect(()=>{
    const media=window.matchMedia('(prefers-color-scheme: dark)');
@@ -159,11 +163,12 @@ export function Dashboard({screen}:{screen:Screen}){
  },[live]);
  useEffect(()=>{
    let active=true;
-   if(!owner||!live||!provider()){setSnapshot(undefined);return;}
    setSnapshot(undefined);
-   void getApi().snapshot(owner,liveMerchantList.map(address)).then(value=>{if(active)setSnapshot(value);}).catch(error=>{if(active)setNotice({text:errorMessage(error),error:true});});
+    setSnapshotFailed(false);
+    if(!owner||!live||!provider())return;
+    void getApi().snapshot(owner,liveMerchantList.map(address)).then(data=>{if(active)setSnapshot({owner,merchants:liveMerchantList,data});}).catch(error=>{if(active){setSnapshotFailed(true);setNotice({text:errorMessage(error),error:true});}});
    return()=>{active=false;};
- },[owner,live,liveMerchantList]);
+ },[owner,live,liveMerchantList,snapshotRetry]);
  useEffect(()=>{
    if(!live||!owner||!provider())return;
    let active=true;
@@ -176,7 +181,7 @@ export function Dashboard({screen}:{screen:Screen}){
    return()=>{active=false;};
  },[live,owner,liveOrders]);
 
- const open=(kind:FormKind)=>{setNotice(undefined);setCopied(false);setDialog({kind});};
+ const open=(kind:FormKind,preset?:string)=>{setNotice(undefined);setCopied(false);setDialog({kind,preset});};
  const close=()=>{setDialog(undefined);setNotice(undefined);setCopied(false);};
  const info=(text:string)=>setNotice({text});
  const failure=(error:unknown)=>setNotice({text:errorMessage(error),error:true});
@@ -198,7 +203,7 @@ export function Dashboard({screen}:{screen:Screen}){
    try{await fn();}catch(error){if(onError)onError(error);else failure(error);}finally{lock.current=false;setBusy(false);}
  }
  async function refresh(api:WalletApi,customer:Address,merchants=liveMerchantList){
-   try{setSnapshot(await api.snapshot(customer,merchants.map(address)));}catch(error){info('Receipt confirmed. Balance refresh failed. '+errorMessage(error));}
+   try{setSnapshot({owner:customer,merchants,data:await api.snapshot(customer,merchants.map(address))});}catch(error){setSnapshot(undefined);setSnapshotFailed(true);info('Receipt confirmed. Balance refresh failed. '+errorMessage(error));}
  }
  async function connect(){
    await run(async()=>{const connected=await connectMetaMask();setAccount(connected);setMode('live');setDialog(undefined);info('MetaMask connected on Ethereum Sepolia.');});
@@ -489,7 +494,8 @@ export function Dashboard({screen}:{screen:Screen}){
          {cart.map(({product,quantity})=><div className="pair" key={product.id}><div><strong>{product.merchant}</strong><small className="muted">{product.name}</small></div><div className="quantity"><button className="chip" aria-label={'Remove one '+product.name} onClick={()=>changeCart(product,-1)}>−</button><span>{quantity}</span><button className="chip" aria-label={'Add one '+product.name} onClick={()=>changeCart(product,1)}>+</button></div></div>)}
          {!cart.length&&<p className="empty">Add a product to start a cart.</p>}<Pair label="Total (USDC)"><span className="mono">${money(cartTotal)}</span></Pair>
        </>}
-       <button className="primary full" disabled={live?!liveItems.length:!cart.length} onClick={beginCheckout}><Icon name="key" size={15}/> Review checkout</button>
+        <button className="primary full" disabled={live?!liveItems.length:!cart.length} onClick={beginCheckout}><Icon name="key" size={15}/> Review checkout</button>
+        <Link href="/pilot" className="secondary full">Try the Sepolia checkout pilot</Link>
      </Card>
      {live?liveOrdersPanel():<Card>{sectionHead('Order Tracking · #PQ-8841',<Badge>{entries.some(entry=>entry.id==='cart'&&entry.status==='Completed')?'Paid':'In transit'}</Badge>)}<p className="muted">Simulated merchant tracking</p><div className="track"><span/><span/></div><div className="sectionHead muted"><span>Paid</span><span>Shipped</span><span>Delivered</span></div></Card>}
    </div>
@@ -542,10 +548,49 @@ export function Dashboard({screen}:{screen:Screen}){
        <Pair label="Total settlement"><span className="mono">{live?testAmount(BigInt(liveTotal)):money(cartTotal+checkoutFee)+' USDC'}</span></Pair>
        <div className={'notice '+(!live&&allowedForDemo?'red':'green')}><Icon name="key" size={17}/><span>{live?'Sepolia will validate the active key, allowlisted recipients and spending caps.':allowedForDemo||'PYQO Key policy check passed.'}</span></div>
        <button className="primary full" disabled={busy||(live?!liveItems.length:!cart.length)} onClick={()=>live?submitLiveOrder():submitDemoOrder(!!demoApproved)}>{busy?'Waiting for confirmation…':live?'Approve in MetaMask':demoApproved?'Execute demo settlement':'Approve demo order'}</button>
-       <Link href="/dot" className="secondary full">Back to cart</Link>
+        <Link href="/dot" className="secondary full">Back to cart</Link>
+        {live&&<Link href="/pilot" className="textLink">Sepolia setup and funding</Link>}
      </Card>
    </div>;
  };
+  const pilot=()=>{
+    const checks=snapshot&&account===owner?pilotReadiness(snapshot,liveMerchantList):undefined;
+    const ready=checks&&checks.gas&&checks.deposit&&checks.policy&&checks.active&&checks.merchants.every(Boolean);
+    return <div className="grid">
+      <div className="stack">
+        <Card>
+          {sectionHead('Two-store test order',<Badge tone="amber">Ethereum Sepolia</Badge>)}
+          <p className="muted">Pay fictional merchants using test USDC. Gas is paid separately in Sepolia ETH.</p>
+          {pilotProducts.map(product=><Pair key={product.id} label={product.merchant+' · '+product.name}>{testAmount(BigInt(product.amount))}</Pair>)}
+          <Pair label="Order total"><strong>3.00 test USDC</strong></Pair>
+          <button className="primary full" disabled={!ready||busy} onClick={()=>{setMode('live');setPick(pilotProducts.map(product=>({id:product.id,quantity:1})));beginCheckout();}}>Review the 3.00 USDC order</button>
+          <p className="muted">Approve the order in MetaMask, then open Activity to review and sign its execution. The execution receipt is linked from Activity.</p>
+        </Card>
+        {account&&liveOrdersPanel()}
+      </div>
+      <Card>
+        {sectionHead('Wallet setup',<Badge tone={ready?'green':'amber'}>{ready?'Ready for review':'Setup required'}</Badge>)}
+        {!account&&<><p className="muted">Connect your MetaMask wallet on Sepolia. Have a second test wallet address you control for the key policy.</p><button className="primary full" disabled={busy} onClick={()=>void connect()}>Connect MetaMask</button></>}
+        {account&&account!==owner&&<p className="notice">Switch to your owner wallet in MetaMask to set up and approve this order.</p>}
+        {account&&account===owner&&<>
+          <Pair label="Owner wallet"><span className="mono">{short(account)}</span></Pair>
+          {!checks&&<p className="muted" role="status">{snapshotFailed?'Sepolia data could not be loaded. Refresh to try again.':'Checking your Sepolia wallet and PYQO policy…'}</p>}
+          {checks&&snapshot&&<>
+            <Pair label="Wallet gas">{checks.gas?formatEther(snapshot.gasBalance)+' Sepolia ETH':'Fund with Sepolia ETH'}</Pair>
+            <Pair label="Wallet test USDC">{testAmount(snapshot.walletBalance)}</Pair>
+            <Pair label="PYQO deposit">{testAmount(snapshot.balance)}</Pair>
+            {!checks.deposit&&<button className="secondary full" disabled={busy||!checks.gas||snapshot.walletBalance<pilotTotal-snapshot.balance} onClick={()=>open('deposit',formatUSDC(pilotTotal-snapshot.balance))}>Deposit {testAmount(pilotTotal-snapshot.balance)}</button>}
+            <Pair label="Spending policy">{checks.policy?'Ready':'Requires setup'}</Pair>
+            {!checks.policy&&<><p className="muted">Enter a second test wallet address you control. Both the per-order cap and today’s remaining limit must cover 3.00 USDC.</p><button className="secondary full" disabled={busy||!checks.gas} onClick={()=>open('limits','3')}>Configure spending policy</button></>}
+            {pilotProducts.map((product,index)=><Pair key={product.id} label={product.merchant}>{checks.merchants[index]?'Allowlisted':<button className="textLink" disabled={busy||!checks.gas} onClick={()=>open('merchant',product.recipient)}>Review allowlist</button>}</Pair>)}
+            {!checks.active&&<button className="secondary full" disabled={busy||!checks.gas} onClick={()=>open('pause')}>Review paused policy</button>}
+          </>}
+          <button className="secondary full" disabled={busy||(!snapshot&&!snapshotFailed)} onClick={()=>setSnapshotRetry(value=>value+1)}>Refresh Sepolia balances and policy</button>
+        </>}
+        <a className="textLink" href="https://faucet.circle.com/" target="_blank" rel="noreferrer">Get Sepolia test USDC from Circle Faucet</a>
+      </Card>
+    </div>;
+  };
  const settingsPage=()=> <>
    <Card className="profile"><span className="avatar">{settings.profile.split(' ').map(part=>part[0]).slice(0,2).join('')||'P'}</span><div><h2>{settings.profile}</h2><p className="muted mono">{live?(account?short(account)+' · Ethereum Sepolia':'Disconnected wallet'):short(demoAddress)+' · Base Sepolia (Demo)'}</p><Badge tone="green">{live?'Sepolia mode':'Passkey Demo Verified'}</Badge></div></Card>
    <Card>{sectionHead('Appearance & Display')}<Field label="Display name"><input value={settings.profile} maxLength={48} onChange={event=>setSettings(previous=>({...previous,profile:event.target.value}))}/></Field><p className="muted">Theme mode</p><div className="segmented settingsThemes">{['light','dark','system'].map(theme=><button key={theme} aria-pressed={settings.theme===theme} onClick={()=>setSettings(previous=>({...previous,theme}))}>{theme}</button>)}</div><Pair label="Primary currency">USD ($)</Pair></Card>
@@ -581,7 +626,7 @@ export function Dashboard({screen}:{screen:Screen}){
    if(kind==='send'||kind==='scan')return <form className="stack" onSubmit={amountForm}>
      <div className="actions"><button type="button" className="chip" onClick={()=>open(kind==='scan'?'send':'scan')}>{kind==='scan'?'Enter address':'Scan QR'}</button><button type="button" className="chip" onClick={()=>open('receive')}>My receive code</button></div>
      {kind==='scan'&&<Scanner onCode={value=>{try{setRecipient(paymentAddress(value));info('QR address read. Review it before paying.');}catch{failure(Error('Use a valid wallet QR for Ethereum Sepolia, or enter the address manually.'));}}}/>}
-     <Field label="Recipient address"><input value={recipient} onChange={event=>setRecipient(event.target.value)} placeholder="0x…" required/></Field><Field label="Amount (USDC)"><input name="amount" inputMode="decimal" placeholder="0.00" required/></Field>
+     <Field label="Recipient address"><input value={recipient} onChange={event=>setRecipient(event.target.value)} placeholder="0x…" required/></Field><Field label="Amount (USDC)"><input name="amount" inputMode="decimal" defaultValue={dialog.preset} placeholder="0.00" required/></Field>
      <button className="primary full">Review payment</button>
    </form>;
    if(kind==='investment')return <div className="stack">
@@ -605,13 +650,13 @@ export function Dashboard({screen}:{screen:Screen}){
    if(kind==='reset')return <div className="stack"><p>Reset demo balances, cart, activity and safeguards to their initial values?</p><button className="danger full" onClick={()=>{setDemoBalance(1248050);setPolicy(demoPolicy);setCart(initialCart);setEntries(seedActivity);setPendingInvest(true);setWatch(['ETH','SOL']);setChat([]);close();info('Demo data reset.');}}>Reset demo</button></div>;
    return <form className="stack" onSubmit={amountForm}>
      {walletRequired&&<p className="notice">Connect MetaMask to perform this action on Sepolia.</p>}
-     {(kind==='deposit'||kind==='withdraw')&&<><p className="muted">{live?(kind==='deposit'?'Depositing may require an exact USDC allowance approval in MetaMask.':'Withdraw test USDC from your PYQO balance to your wallet.'):'Practice this action with simulated USDC.'}</p><Field label="Amount (USDC)"><input name="amount" inputMode="decimal" placeholder="0.00" required/></Field></>}
-     {kind==='limits'&&<>{live&&<Field label="Authorized agent address"><input name="agent" defaultValue={snapshot?.agent??''} placeholder="0x…" required/></Field>}<Field label="Per-order cap (USDC)"><input name="perOrder" inputMode="decimal" defaultValue={live?(snapshot?formatUSDC(snapshot.maxOrder):''):policy.perOrder/100} required/></Field><Field label="Daily cap (USDC)"><input name="perDay" inputMode="decimal" defaultValue={live?(snapshot?formatUSDC(snapshot.maxDay):''):policy.perDay/100} required/></Field></>}
-     {kind==='merchant'&&<><Field label={live?'Merchant wallet address':'Merchant name'}><input name="merchant" list="merchant-list" required/><datalist id="merchant-list">{(live?liveMerchantList:[...new Set([...demoProducts.map(item=>item.merchant),...policy.merchants])]).map(item=><option value={item} key={item}/>)}</datalist></Field><Field label="Permission"><select name="permission"><option value="allow">Allow</option><option value="block">Block</option></select></Field></>}
+     {(kind==='deposit'||kind==='withdraw')&&<><p className="muted">{live?(kind==='deposit'?'Depositing may require an exact USDC allowance approval in MetaMask.':'Withdraw test USDC from your PYQO balance to your wallet.'):'Practice this action with simulated USDC.'}</p><Field label="Amount (USDC)"><input name="amount" inputMode="decimal" defaultValue={dialog.preset} placeholder="0.00" required/></Field></>}
+     {kind==='limits'&&<>{live&&<Field label="Authorized agent address"><input name="agent" defaultValue={snapshot&&!inactiveAgent?snapshot.agent:''} placeholder="0x…" required/></Field>}<Field label="Per-order cap (USDC)"><input name="perOrder" inputMode="decimal" defaultValue={live?(dialog.preset??(snapshot?formatUSDC(snapshot.maxOrder):'')):policy.perOrder/100} required/></Field><Field label="Daily cap (USDC)"><input name="perDay" inputMode="decimal" defaultValue={live?(dialog.preset??(snapshot?formatUSDC(snapshot.maxDay):'')):policy.perDay/100} required/></Field></>}
+     {kind==='merchant'&&<><Field label={live?'Merchant wallet address':'Merchant name'}><input name="merchant" list="merchant-list" defaultValue={dialog.preset} required/><datalist id="merchant-list">{(live?liveMerchantList:[...new Set([...demoProducts.map(item=>item.merchant),...policy.merchants])]).map(item=><option value={item} key={item}/>)}</datalist></Field><Field label="Permission"><select name="permission"><option value="allow">Allow</option><option value="block">Block</option></select></Field></>}
      <button className="primary full" disabled={busy||walletRequired}>{busy?'Waiting for confirmation…':live?'Review in MetaMask':kind==='deposit'?'Deposit demo USDC':kind==='withdraw'?'Withdraw demo USDC':'Save demo policy'}</button>
    </form>;
  };
- const pages={home,dot,invest,activity,key:keyPage,checkout:checkoutPage,settings:settingsPage,onboarding};
+  const pages={home,dot,invest,activity,key:keyPage,checkout:checkoutPage,settings:settingsPage,onboarding,pilot};
  return <div className={'shell '+(screen==='onboarding'?'onboardingShell':'')}>
    {screen!=='onboarding'&&<aside className="sidebar">
      <Link href="/" className="brand"><span className="brandMark">P</span><strong>PYQO</strong><Badge tone="neutral">{live?'Sepolia':'Demo'}</Badge></Link>
@@ -624,6 +669,7 @@ export function Dashboard({screen}:{screen:Screen}){
      </header>
      <div className="workspace">
        {!dialog&&banner()}
+        {screen==='home'&&<div className="actions"><Link href="/pilot" className="secondary">Try the Sepolia checkout pilot</Link></div>}
        {screen==='home'&&!live&&(settings.alerts&&demoApproved||settings.warnings&&policy.spent>=policy.perDay*.8)&&<div className="notice" role="status">{settings.warnings&&policy.spent>=policy.perDay*.8?'Demo spending is at 80% or more of the daily cap.':'An approved demo order is ready to execute.'}</div>}
        {pages[screen]()}
      </div>

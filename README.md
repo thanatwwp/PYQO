@@ -47,6 +47,16 @@ To rehearse shopping, open Dot AI, review the two-merchant cart, approve the ord
 
 ## Sepolia integration
 
+Open the [Sepolia checkout pilot](https://pyqo.vercel.app/pilot) to try a two-merchant order for **3.00 test USDC**. The pilot uses fictional merchants and a fixed catalog. Network fees are paid separately in Sepolia ETH.
+
+1. Connect MetaMask with an owner wallet on Ethereum Sepolia. Fund it with Sepolia ETH and get test USDC from the [Circle Faucet](https://faucet.circle.com/). Refresh the checklist after funding.
+2. Deposit the amount shown by PYQO. MetaMask may ask for a token allowance confirmation before the deposit.
+3. Configure a spending policy with a second test wallet address you control. Allowlist both displayed merchants. The checklist reads these settings from the contract.
+4. Review and approve the 3.00 test USDC order in MetaMask. Open **Activity**, choose **Review execution**, and sign the execution separately.
+5. Open the completed transaction in Activity to see the Sepolia receipt. Orders are tracked in the browser used for approval.
+
+The 142.02 USDC shopping walkthrough above is a separate simulated demo.
+
 Open the wallet control and connect MetaMask. The application uses viem, the supplied contract source and the previously recorded deployment.
 
 | Network configuration | Value |

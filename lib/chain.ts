@@ -86,16 +86,17 @@ export function walletApi(provider:Pick<EIP1193Provider,'request'>) {
     },
     async snapshot(account:Address,merchants:Address[]){
       await verifyDeployment();
-      const [balance,walletBalance,allowance,key,remaining,permissions]=await Promise.all([
+      const [balance,walletBalance,allowance,key,remaining,permissions,gasBalance]=await Promise.all([
         client.readContract({...contract,functionName:'balances',args:[account]}),
         client.readContract({...token,functionName:'balanceOf',args:[account]}),
         client.readContract({...token,functionName:'allowance',args:[account,contract.address]}),
         client.readContract({...contract,functionName:'keys',args:[account]}),
         client.readContract({...contract,functionName:'remainingDailyLimit',args:[account]}),
         Promise.all(merchants.map(merchant=>client.readContract({...contract,functionName:'allowedMerchants',args:[account,merchant]}))),
+        client.getBalance({address:account}),
       ]);
       const [agent,maxOrder,maxDay,revision,paused]=key;
-      return {balance,walletBalance,allowance,agent,maxOrder,maxDay,revision,paused,remaining,permissions};
+      return {balance,walletBalance,allowance,agent,maxOrder,maxDay,revision,paused,remaining,permissions,gasBalance};
     },
     async orderStatus(account:Address,id:Hex){
       await verifyDeployment();
