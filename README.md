@@ -4,6 +4,34 @@ PYQO is a Next.js App Router application based on the eight supplied Stitch scre
 
 The demo takes a shopping request, validates a multi-merchant proposal from n8n and lets the buyer review the fee before approval. The verified cart contains an Apple Store USB-C adapter and an Aesop hand balm for **142.02 USDC** including the **0.02 USDC** demo fee. Sepolia mode connects to the recorded PYQO testnet contract.
 
+
+## Live demo for judges
+
+**[Open PYQO on Vercel](https://pyqo.vercel.app/)** · [Start in Dot AI](https://pyqo.vercel.app/dot) · [Open checkout directly](https://pyqo.vercel.app/checkout)
+
+The preset cart works in **Demo** mode without a wallet or access token. Demo approval and settlement are simulated.
+
+1. Open [Dot AI](https://pyqo.vercel.app/dot) in a fresh browser tab and confirm the app shows the **Demo** badge. If you have changed the demo cart in this browser, go to **Profile & Settings → Reset Demo Data** and confirm the reset before returning to Dot AI.
+2. Under **Combined Order Preview**, confirm there is one **70W USB-C GaN Adapter** from Apple Store and one **Resurrection Hand Balm** from Aesop. Click **Review checkout**.
+3. Check the two merchants and the fee in **Payment Confirmation**.
+
+   | Demo cart | Amount |
+   | --- | ---: |
+   | Apple Store · 70W USB-C GaN Adapter | 99.00 USDC |
+   | Aesop · Resurrection Hand Balm | 43.00 USDC |
+   | Demo fee | 0.02 USDC |
+   | **Total settlement** | **142.02 USDC** |
+
+4. To see the full simulated flow, click **Approve demo order**, then **Execute demo settlement**. Open **View Activity** to see the receipt.
+
+### Optional live Dot test
+
+If the team shared a reviewer access token with you privately, save it under **Profile & Settings → Integration access → Demo access token**. In [Dot AI](https://pyqo.vercel.app/dot), send this prompt:
+
+> Propose a cart with one USB-C wall charger and one hand balm from two different stores under 150 USDC including the fee. Please include both items.
+
+The response is labeled **Dot via n8n**. Click **Use this cart**, then **Review checkout**, and check for **142.02 USDC**. The standard demo above is available to every reviewer.
+
 ## Run locally
 
 Use Node.js 22 or newer. Run these commands inside the PYQO folder.
