@@ -15,7 +15,7 @@ import {connectMetaMask,getApi,provider} from '../lib/connection';
 import {subscribeWalletEvents} from '../lib/injected-wallet';
 import {pilotProducts,pilotReadiness,pilotTotal} from '../lib/pilot';
 import {catalogReply} from '../lib/catalog-assistant';
-import {executePaperOrder,paperAccount,paperKey,paperPrice,paperQuantity,readFills,type PaperFill} from '../lib/paper';
+import {executePaperOrder,fillInstrument,groups,instruments,paperAccount,paperKey,parsePaperBuy,readFills,unitsLabel,type PaperFill} from '../lib/paper';
 
 const navigation=[['home','Home'],['dot','Dot AI'],['invest','Invest'],['activity','Activity'],['key','PYQO Key']] as const;
 const dest=(id:Screen)=>id==='home'?'/':'/'+id;
@@ -79,6 +79,7 @@ export function Dashboard({screen}:{screen:Screen}){
  const [pendingInvest,setPendingInvest]=useStored('proposal',true);
  const [chat,setChat]=useStored<Chat[]>('chat',[]);
  const [paperFills,setPaperFills]=useState<PaperFill[]>([]);
+ const [selectedInstrument,setSelectedInstrument]=useState(instruments[0]);
  useEffect(()=>{
    const sync=()=>{try{setPaperFills(readFills());}catch{}};
    sync();window.addEventListener('storage',sync);
@@ -86,9 +87,9 @@ export function Dashboard({screen}:{screen:Screen}){
  },[]);
  const paper=paperAccount(paperFills);
  const paperEntries:Entry[]=paperFills.map(fill=>({
-   id:fill.id,name:'NVDA paper buy · '+fill.quantity+(fill.quantity===1?' share':' shares'),date:new Date(fill.time).toLocaleString(),
+   id:fill.id,name:fillInstrument(fill).symbol+' paper buy · '+fill.quantity+' '+unitsLabel(fillInstrument(fill).unit,fill.quantity),date:new Date(fill.time).toLocaleString(),
    category:'Investments',status:'Completed',cents:fill.quantity*fill.unitCents,
-   detail:fill.source+' · Filled at '+money(fill.unitCents)+' paper USDC per share · Order '+fill.id
+   detail:fill.source+' · Filled at '+money(fill.unitCents)+' paper USDC per '+fillInstrument(fill).unit+' · Order '+fill.id
  }));
  const [pick,setPick]=useStored<Pick[]>('test-plan',[]);
  const [liveOrders,setLiveOrders]=useStored<LiveOrder[]>('live-orders',[]);
@@ -326,10 +327,11 @@ export function Dashboard({screen}:{screen:Screen}){
      setPrompt('');
      setProposal(null);
      setChat(previous=>[...previous,{role:'user',content:message}]);
-     if(/\b(?:nvda|nvidia|nvdia|nvida)\b/i.test(message)){
-       const quantity=paperQuantity(message);
+     const paperOrder=parsePaperBuy(message);
+     if(paperOrder){
+       const {quantity,instrument}=paperOrder;
        if(!quantity){
-         setChat(previous=>[...previous,{role:'assistant',mode:'Dot · Paper desk',content:'The fixed demo quote is 100.00 paper USDC per NVIDIA share. To place a paper buy, say “Buy 1 NVDA share”. You can order one to five whole shares.'}]);
+         setChat(previous=>[...previous,{role:'assistant',mode:'Dot · Paper desk',content:'You can buy one to five whole units per paper order. Try “Buy 1 '+instrument.symbol+'”.'}]);
          return;
        }
        const orderId=crypto.randomUUID();
@@ -340,23 +342,31 @@ export function Dashboard({screen}:{screen:Screen}){
            if(!response.ok)throw Error('Hosted Dot could not process this paper order. Check reviewer access and try again.');
            const result=await response.json();
            const items=result.plan?.items;
-           if(items?.length!==1||items[0].id!=='nvda'||items[0].quantity!==quantity)throw Error('The model response did not match your requested symbol and share count. The order was declined.');
+           if(items?.length!==1||items[0].id!==instrument.id||items[0].quantity!==quantity)throw Error('The model response did not match your requested instrument and quantity. The order was declined.');
            source='Dot via n8n · Paper desk';
          }
-         const fills=await executePaperOrder(orderId,quantity,source);
+         const fills=await executePaperOrder(orderId,quantity,source,instrument.id);
          setPaperFills(fills);
-         const content='Filled your paper buy: '+quantity+' NVDA '+(quantity===1?'share':'shares')+' at '+money(paperPrice)+' paper USDC each. Total '+money(quantity*paperPrice)+' paper USDC. Remaining paper cash: '+money(paperAccount(fills).cash)+'.';
+         const content='Filled your paper buy: '+quantity+' '+instrument.symbol+' '+unitsLabel(instrument.unit,quantity)+' at '+money(instrument.unitCents)+' paper USDC each. Total '+money(quantity*instrument.unitCents)+' paper USDC. Remaining paper cash: '+money(paperAccount(fills).cash)+'.';
          setChat(previous=>[...previous,{role:'assistant',mode:source,content,paperId:orderId}]);
        }catch(error){setChat(previous=>[...previous,{role:'assistant',mode:'Dot · Paper desk',content:'No fill. '+errorMessage(error)}]);}
        return;
      }
-     if(/\b(?:track|tracking|status of|where(?:'s| is))\b.*\b(?:order|package)\b/i.test(message)){
+     const mentioned=instruments.find(item=>item.mention.test(message));
+     const tracking=/\b(?:track|tracking|status of|where(?:'s| is))\b.*\b(?:order|package)\b/i.test(message);
+     if(mentioned&&!tracking&&!/\b(?:store|charger|adapter|earbuds|cable|balm|case|cart)\b/i.test(message)){
+       setChat(previous=>[...previous,{role:'assistant',mode:'Dot · Paper desk',content:mentioned.name+' has a fixed demo quote of '+money(mentioned.unitCents)+' paper USDC per '+mentioned.unit+'. To place an order, say “Buy 1 '+mentioned.symbol+'”.'}]);
+       return;
+     }
+     if(tracking){
        const lastReply=chat.filter(line=>line.role==='assistant').at(-1);
-       const fill=paperFills.find(item=>item.id===lastReply?.paperId);
+       const fill=paperFills.find(item=>mentioned?fillInstrument(item).id===mentioned.id:item.id===lastReply?.paperId);
        if(fill){
-         setChat(previous=>[...previous,{role:'assistant',mode:'Order tracking',paperId:fill.id,content:'Filled: '+fill.quantity+' NVDA paper share(s). Order '+fill.id+'.'}]);
+         const item=fillInstrument(fill);
+         setChat(previous=>[...previous,{role:'assistant',mode:'Order tracking',paperId:fill.id,content:'Filled: '+fill.quantity+' '+item.symbol+' '+unitsLabel(item.unit,fill.quantity)+'. Order '+fill.id+'.'}]);
          return;
        }
+       if(mentioned){setChat(previous=>[...previous,{role:'assistant',mode:'Order tracking',content:'No '+mentioned.symbol+' paper fill is recorded in this browser.'}]);return;}
        const latest=thisOrders[0];
        const status=live?(latest?orderStates[latest.id]??'Pending':'No Sepolia order saved in this browser'):trackedOrder?.status??'No recent demo order';
        setChat(previous=>[...previous,{role:'assistant',mode:'Order tracking',content:status+'. Open Activity to see approvals and receipts.',activity:true}]);
@@ -533,7 +543,11 @@ export function Dashboard({screen}:{screen:Screen}){
        <div className="actions"><button className="primary" onClick={applyProposal}>Use this cart</button><button className="bare" onClick={()=>setProposal(null)}>Dismiss proposal</button></div>
      </Card>}
      {!live&&liveItems.length>0&&<div className="notice"><span>Dot prepared a Sepolia test cart with {liveItems.length} items.</span><button className="secondary" onClick={()=>setMode('live')}>Review Sepolia cart</button></div>}
-     <Card>{sectionHead('Paper trading',<Badge>Simulation</Badge>)}<p className="muted">A buy command fills immediately using paper cash. NVDA demo price: 100.00 USDC per share.</p><button className="secondary" disabled={busy} onClick={()=>ask('Buy 1 NVDA share')}>Buy 1 NVDA paper share</button></Card>
+     <Card>{sectionHead('Paper trading',<Badge>Simulation</Badge>)}
+       <Field label="Paper instrument"><select value={selectedInstrument.id} onChange={event=>setSelectedInstrument(instruments.find(item=>item.id===event.target.value)??instruments[0])}>{groups.map(group=><optgroup key={group} label={group}>{instruments.filter(item=>item.group===group).map(item=><option key={item.id} value={item.id}>{item.name} ({item.symbol})</option>)}</optgroup>)}</select></Field>
+       <p className="muted">Fixed demo price · {money(selectedInstrument.unitCents)} paper USDC per {selectedInstrument.unit}. Buy commands fill immediately.</p>
+       <button className="secondary" disabled={busy} onClick={()=>ask('Buy 1 '+selectedInstrument.symbol)}>Buy 1 {selectedInstrument.symbol} paper {selectedInstrument.unit}</button>
+     </Card>
      <form className="prompt" onSubmit={event=>{event.preventDefault();ask(prompt);}}><input aria-label="Ask Dot AI" value={prompt} onChange={event=>setPrompt(event.target.value)} maxLength={1200} placeholder="Ask Dot to compare products or track an order…"/><button className="round primary" aria-label="Send prompt" disabled={busy||!prompt.trim()}><Icon name="send" size={17}/></button></form>
      {busy&&<p className="muted" role="status">Dot is preparing a reply…</p>}
      <div className="actions">{['Compare chargers','Find a two-store cart','Track my order'].map(text=><button key={text} className="chip" disabled={busy} onClick={()=>ask(text)}>{text}</button>)}</div>
@@ -553,7 +567,9 @@ export function Dashboard({screen}:{screen:Screen}){
    </div>
  </div>;
  const invest=()=> <>
-   <Card>{sectionHead('Stock paper account',<Badge>Simulation</Badge>)}<Pair label="NVDA shares">{paper.shares}</Pair><Pair label="Paper buying power">{money(paper.cash)} USDC</Pair><p className="muted">Starting cash 1,000.00 paper USDC · Fixed demo price 100.00 per NVDA share</p><Link className="textLink" href="/dot">Place an order with Dot</Link></Card>
+   <Card>{sectionHead('Paper trading account',<Badge>Simulation</Badge>)}<Pair label="Paper buying power">{money(paper.cash)} USDC</Pair>
+     {instruments.filter(item=>paper.positions[item.id]).map(item=><Pair key={item.id} label={item.name+' · '+item.symbol}>{paper.positions[item.id]} {unitsLabel(item.unit,paper.positions[item.id])}</Pair>)}
+     <p className="muted">Starting cash 1,000.00 paper USDC · Fixed demo quotes</p><Link className="textLink" href="/dot">Place an order with Dot</Link></Card>
    <div className="grid">
      <Card>{sectionHead('Total portfolio value',<div className="segmented">{(Object.keys(periods) as Array<keyof typeof periods>).map(item=><button key={item} aria-pressed={period===item} onClick={()=>setPeriod(item)}>{item}</button>)}</div>)}<div className="balance mono">${money(portfolioTotal)}</div><p className="muted">Simulated performance · {period}</p><Chart period={period}/><Allocation holdings={holdings} total={portfolioTotal}/></Card>
      <Card className="proposal">{sectionHead('AI Portfolio Proposal',<Badge tone="amber">{pendingInvest?'Pending':'Simulated'}</Badge>)}<h3>L1 Momentum Rebalance</h3><p className="muted">Adjust the amounts to prepare a simulated multi-asset allocation.</p>
