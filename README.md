@@ -7,6 +7,12 @@ The demo takes a shopping request, validates a multi-merchant proposal from n8n 
 
 ## Live demo for judges
 
+### Let Dot fill a paper stock order
+
+Open [Dot](https://pyqo.vercel.app/dot) and type **Buy 1 NVIDIA stock**. A fresh browser starts with 1,000.00 paper USDC. Dot fills one NVDA share at a fixed demo quote of 100.00 and shows the remaining 900.00. Open **View fill receipt** and **View paper holdings**. Activity also records the fill. This works in both Demo and Sepolia mode using a browser-local paper account.
+
+For the live AI demonstration, verify your PYQO reviewer token in Settings first. **Dot via n8n · Paper desk** means the hosted model selected the symbol and quantity and PYQO checked them before filling. **Dot · Local paper desk** identifies the local command handler. Paper positions are simulated and have no brokerage or blockchain settlement.
+
 **[Open PYQO on Vercel](https://pyqo.vercel.app/)** · [Start in Dot AI](https://pyqo.vercel.app/dot) · [Open checkout directly](https://pyqo.vercel.app/checkout)
 
 The preset cart works in **Demo** mode without a wallet or access token. Demo approval and settlement are simulated.

@@ -15,6 +15,7 @@ import {connectMetaMask,getApi,provider} from '../lib/connection';
 import {subscribeWalletEvents} from '../lib/injected-wallet';
 import {pilotProducts,pilotReadiness,pilotTotal} from '../lib/pilot';
 import {catalogReply} from '../lib/catalog-assistant';
+import {executePaperOrder,paperAccount,paperKey,paperPrice,paperQuantity,readFills,type PaperFill} from '../lib/paper';
 
 const navigation=[['home','Home'],['dot','Dot AI'],['invest','Invest'],['activity','Activity'],['key','PYQO Key']] as const;
 const dest=(id:Screen)=>id==='home'?'/':'/'+id;
@@ -22,7 +23,7 @@ const short=(value:string)=>value.slice(0,6)+'…'+value.slice(-4);
 const explorer=(hash:Hex)=>'https://sepolia.etherscan.io/tx/'+hash;
 const now=()=>new Date().toLocaleString('en-US',{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'});
 const testAmount=(amount:bigint|undefined)=>amount===undefined?'—':formatUSDC(amount)+' USDC';
-type Chat={role:'user'|'assistant';content:string;mode?:string;activity?:boolean};
+type Chat={role:'user'|'assistant';content:string;mode?:string;activity?:boolean;paperId?:string};
 type LiveOrder={id:Hex;owner:Address;recipients:Address[];amounts:string[];total:string};
 type Pick={id:string;quantity:number};
 type IntegrationStatus={openai:boolean;n8n:boolean;discovery:boolean;dotProvider:'openai'|'n8n'|'local';accessTokenRequired:boolean;reviewerAuthorized:boolean};
@@ -77,6 +78,18 @@ export function Dashboard({screen}:{screen:Screen}){
  const [entries,setEntries]=useStored('activity',seedActivity);
  const [pendingInvest,setPendingInvest]=useStored('proposal',true);
  const [chat,setChat]=useStored<Chat[]>('chat',[]);
+ const [paperFills,setPaperFills]=useState<PaperFill[]>([]);
+ useEffect(()=>{
+   const sync=()=>{try{setPaperFills(readFills());}catch{}};
+   sync();window.addEventListener('storage',sync);
+   return ()=>window.removeEventListener('storage',sync);
+ },[]);
+ const paper=paperAccount(paperFills);
+ const paperEntries:Entry[]=paperFills.map(fill=>({
+   id:fill.id,name:'NVDA paper buy · '+fill.quantity+(fill.quantity===1?' share':' shares'),date:new Date(fill.time).toLocaleString(),
+   category:'Investments',status:'Completed',cents:fill.quantity*fill.unitCents,
+   detail:fill.source+' · Filled at '+money(fill.unitCents)+' paper USDC per share · Order '+fill.id
+ }));
  const [pick,setPick]=useStored<Pick[]>('test-plan',[]);
  const [liveOrders,setLiveOrders]=useStored<LiveOrder[]>('live-orders',[]);
  const [testEntries,setTestEntries]=useStored<Entry[]>('live-activity',[]);
@@ -313,7 +326,37 @@ export function Dashboard({screen}:{screen:Screen}){
      setPrompt('');
      setProposal(null);
      setChat(previous=>[...previous,{role:'user',content:message}]);
+     if(/\b(?:nvda|nvidia|nvdia|nvida)\b/i.test(message)){
+       const quantity=paperQuantity(message);
+       if(!quantity){
+         setChat(previous=>[...previous,{role:'assistant',mode:'Dot · Paper desk',content:'The fixed demo quote is 100.00 paper USDC per NVIDIA share. To place a paper buy, say “Buy 1 NVDA share”. You can order one to five whole shares.'}]);
+         return;
+       }
+       const orderId=crypto.randomUUID();
+       let source='Dot · Local paper desk';
+       try{
+         if(token.trim()){
+           const response=await fetch('/api/discovery',{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+token.trim()},body:JSON.stringify({query:message,catalogMode:'paper'}),signal:AbortSignal.timeout(40000)});
+           if(!response.ok)throw Error('Hosted Dot could not process this paper order. Check reviewer access and try again.');
+           const result=await response.json();
+           const items=result.plan?.items;
+           if(items?.length!==1||items[0].id!=='nvda'||items[0].quantity!==quantity)throw Error('The model response did not match your requested symbol and share count. The order was declined.');
+           source='Dot via n8n · Paper desk';
+         }
+         const fills=await executePaperOrder(orderId,quantity,source);
+         setPaperFills(fills);
+         const content='Filled your paper buy: '+quantity+' NVDA '+(quantity===1?'share':'shares')+' at '+money(paperPrice)+' paper USDC each. Total '+money(quantity*paperPrice)+' paper USDC. Remaining paper cash: '+money(paperAccount(fills).cash)+'.';
+         setChat(previous=>[...previous,{role:'assistant',mode:source,content,paperId:orderId}]);
+       }catch(error){setChat(previous=>[...previous,{role:'assistant',mode:'Dot · Paper desk',content:'No fill. '+errorMessage(error)}]);}
+       return;
+     }
      if(/\b(?:track|tracking|status of|where(?:'s| is))\b.*\b(?:order|package)\b/i.test(message)){
+       const lastReply=chat.filter(line=>line.role==='assistant').at(-1);
+       const fill=paperFills.find(item=>item.id===lastReply?.paperId);
+       if(fill){
+         setChat(previous=>[...previous,{role:'assistant',mode:'Order tracking',paperId:fill.id,content:'Filled: '+fill.quantity+' NVDA paper share(s). Order '+fill.id+'.'}]);
+         return;
+       }
        const latest=thisOrders[0];
        const status=live?(latest?orderStates[latest.id]??'Pending':'No Sepolia order saved in this browser'):trackedOrder?.status??'No recent demo order';
        setChat(previous=>[...previous,{role:'assistant',mode:'Order tracking',content:status+'. Open Activity to see approvals and receipts.',activity:true}]);
@@ -482,7 +525,7 @@ export function Dashboard({screen}:{screen:Screen}){
        <p>I compared two stores and found a combined cart with one USDC approval.</p>
        <div className="productGrid">{live?catalog.slice(0,3).map(product=><div className="product" key={product.id}><small>{product.merchant}</small><h3>{product.name}</h3><p className="muted">{product.detail}</p><div className="sectionHead"><strong className="mono">{testAmount(BigInt(product.amount))}</strong><button className="textLink" onClick={()=>setPick(previous=>previous.some(item=>item.id===product.id)?previous.map(item=>item.id===product.id?{...item,quantity:Math.min(5,item.quantity+1)}:item):[...previous,{id:product.id,quantity:1}])}>+ Add</button></div></div>):demoProducts.slice(0,2).map(product=><div className="product" key={product.id}><small>{product.merchant}</small><h3>{product.name}</h3><p className="muted">{product.detail}</p><div className="sectionHead"><strong className="mono">${money(product.cents)}</strong><button className="textLink" onClick={()=>changeCart(product,1)}>+ Add</button></div></div>)}</div>
      </Card>
-     <div className="stack" aria-live="polite">{chat.map((message,index)=><div className={'bubble '+message.role} key={index}>{message.mode&&<small>{message.mode}</small>}{message.content}{message.activity&&<div><Link href="/activity" className="textLink">View Activity</Link></div>}</div>)}</div>
+     <div className="stack" aria-live="polite">{chat.map((message,index)=><div className={'bubble '+message.role} key={index}>{message.mode&&<small>{message.mode}</small>}{message.content}{message.paperId&&<div className="actions"><Link className="textLink" href="/invest">View paper holdings</Link><button className="textLink" onClick={()=>{const receipt=paperEntries.find(item=>item.id===message.paperId);if(receipt)viewReceipt(receipt);}}>View fill receipt</button></div>}{message.activity&&<div><Link href="/activity" className="textLink">View Activity</Link></div>}</div>)}</div>
      {proposal&&proposedLines.length>0&&<Card>
        {sectionHead('Dot’s proposed cart',<Badge>{proposal.catalogMode==='demo'?'Demo':'Sepolia'}</Badge>)}
        {proposedLines.map(line=><Pair key={line.id} label={line.merchant+' · '+line.name+' × '+line.quantity}>{testAmount(BigInt(line.units))}</Pair>)}
@@ -490,6 +533,7 @@ export function Dashboard({screen}:{screen:Screen}){
        <div className="actions"><button className="primary" onClick={applyProposal}>Use this cart</button><button className="bare" onClick={()=>setProposal(null)}>Dismiss proposal</button></div>
      </Card>}
      {!live&&liveItems.length>0&&<div className="notice"><span>Dot prepared a Sepolia test cart with {liveItems.length} items.</span><button className="secondary" onClick={()=>setMode('live')}>Review Sepolia cart</button></div>}
+     <Card>{sectionHead('Paper trading',<Badge>Simulation</Badge>)}<p className="muted">A buy command fills immediately using paper cash. NVDA demo price: 100.00 USDC per share.</p><button className="secondary" disabled={busy} onClick={()=>ask('Buy 1 NVDA share')}>Buy 1 NVDA paper share</button></Card>
      <form className="prompt" onSubmit={event=>{event.preventDefault();ask(prompt);}}><input aria-label="Ask Dot AI" value={prompt} onChange={event=>setPrompt(event.target.value)} maxLength={1200} placeholder="Ask Dot to compare products or track an order…"/><button className="round primary" aria-label="Send prompt" disabled={busy||!prompt.trim()}><Icon name="send" size={17}/></button></form>
      {busy&&<p className="muted" role="status">Dot is preparing a reply…</p>}
      <div className="actions">{['Compare chargers','Find a two-store cart','Track my order'].map(text=><button key={text} className="chip" disabled={busy} onClick={()=>ask(text)}>{text}</button>)}</div>
@@ -509,6 +553,7 @@ export function Dashboard({screen}:{screen:Screen}){
    </div>
  </div>;
  const invest=()=> <>
+   <Card>{sectionHead('Stock paper account',<Badge>Simulation</Badge>)}<Pair label="NVDA shares">{paper.shares}</Pair><Pair label="Paper buying power">{money(paper.cash)} USDC</Pair><p className="muted">Starting cash 1,000.00 paper USDC · Fixed demo price 100.00 per NVDA share</p><Link className="textLink" href="/dot">Place an order with Dot</Link></Card>
    <div className="grid">
      <Card>{sectionHead('Total portfolio value',<div className="segmented">{(Object.keys(periods) as Array<keyof typeof periods>).map(item=><button key={item} aria-pressed={period===item} onClick={()=>setPeriod(item)}>{item}</button>)}</div>)}<div className="balance mono">${money(portfolioTotal)}</div><p className="muted">Simulated performance · {period}</p><Chart period={period}/><Allocation holdings={holdings} total={portfolioTotal}/></Card>
      <Card className="proposal">{sectionHead('AI Portfolio Proposal',<Badge tone="amber">{pendingInvest?'Pending':'Simulated'}</Badge>)}<h3>L1 Momentum Rebalance</h3><p className="muted">Adjust the amounts to prepare a simulated multi-asset allocation.</p>
@@ -522,7 +567,7 @@ export function Dashboard({screen}:{screen:Screen}){
    </Card>
  </>;
  const activity=()=>{
-   const activityEntries=live&&category==='Investments'?entries.filter(entry=>entry.category==='Investments'):currentEntries;
+   const activityEntries=[...paperEntries,...(live&&category==='Investments'?entries.filter(entry=>entry.category==='Investments'):currentEntries)];
    const list=activityEntries.filter(entry=>(category==='All'||entry.category===category)&&(status==='All statuses'||entry.status===status));
    return <>
     <div className="filterRow"><div className="segmented">{(['All','Payments','Orders','Investments'] as const).map(item=><button key={item} aria-pressed={category===item} onClick={()=>setCategory(item)}>{item}</button>)}</div><select aria-label="Filter by status" value={status} onChange={event=>setStatus(event.target.value as typeof status)}>{['All statuses','Pending','Approved','Completed','Failed','Cancelled'].map(item=><option key={item}>{item}</option>)}</select></div>
@@ -673,7 +718,7 @@ export function Dashboard({screen}:{screen:Screen}){
      <Pair label="Total">{testAmount(BigInt(order.total))}</Pair><p className="muted">{kind==='execute'?'MetaMask will request execution of these exact payments.':'Cancel this pending on-chain approval in MetaMask.'}</p>
      <button className="primary full" disabled={busy||!account} onClick={()=>executeOrder(order,kind==='cancel')}>{busy?'Waiting for receipt…':kind==='execute'?'Execute in MetaMask':'Cancel in MetaMask'}</button>
    </div>;
-   if(kind==='reset')return <div className="stack"><p>Reset demo balances, cart, activity and safeguards to their initial values?</p><button className="danger full" onClick={()=>{setDemoBalance(1248050);setPolicy(demoPolicy);setCart(initialCart);setEntries(seedActivity);setPendingInvest(true);setWatch(['ETH','SOL']);setChat([]);close();info('Demo data reset.');}}>Reset demo</button></div>;
+   if(kind==='reset')return <div className="stack"><p>Reset demo balances, cart, activity and safeguards to their initial values?</p><button className="danger full" onClick={()=>void run(async()=>{await navigator.locks.request(paperKey,()=>localStorage.removeItem(paperKey));setPaperFills([]);setDemoBalance(1248050);setPolicy(demoPolicy);setCart(initialCart);setEntries(seedActivity);setPendingInvest(true);setWatch(['ETH','SOL']);setChat([]);close();info('Demo data reset.');})}>Reset demo</button></div>;
    return <form className="stack" onSubmit={amountForm}>
      {live&&kind==='deposit'&&<><Pair label="Wallet test USDC">{testAmount(snapshot?.walletBalance)}</Pair><p className="muted">Sepolia ETH pays the network fee. The deposit uses test USDC.</p><a className="textLink" href="https://faucet.circle.com/" target="_blank" rel="noreferrer">Get test USDC on Ethereum Sepolia</a></>}
      {live&&(walletRequired||snapshotFailed||notice?.text.includes('Switch MetaMask'))&&<button type="button" className="secondary" disabled={busy} onClick={()=>void run(async()=>{setAccount(await connectMetaMask());setMode('live');setSnapshotRetry(value=>value+1);info('Connected to Ethereum Sepolia. Review your amount to continue.');})}>Connect MetaMask on Sepolia</button>}
