@@ -5,7 +5,7 @@ import {useEffect,useRef,useState,type FormEvent} from 'react';
 import {formatEther,type Address,type Hex} from 'viem';
 import {A,B,DEMO_AGENT,DEMO_OWNER,catalog,formatUSDC,parseUSDC} from '../lib/catalog.js';
 import {address,paymentAddress,randomOrder,type Snapshot,type WalletApi} from '../lib/chain';
-import {assets,defaults,demoAddress,demoAmount,demoPolicy,demoProducts,groupCart,guardShopping,initialCart,money,seedActivity,totalOf,DEMO_CHECKOUT_FEE_CENTS,type Category,type Entry,type Line,type Status} from '../lib/demo';
+import {assets,defaults,demoAddress,demoAmount,demoPolicy,utcDay,spentToday,addSpending,demoProducts,portfolioHoldings,groupCart,guardShopping,initialCart,money,seedActivity,totalOf,DEMO_CHECKOUT_FEE_CENTS,type Category,type Entry,type Line,type Status} from '../lib/demo';
 import {Badge,Card,Field,Modal,Pair} from './ui';
 import {ReceiveCode,Scanner} from './scanner';
 import type {Screen} from '../lib/routes';
@@ -59,9 +59,9 @@ function errorMessage(value:unknown){
  }
  return 'Something went wrong. Try again.';
 }
-function Allocation(){
- return <><div className="allocationBar" aria-label="Portfolio asset allocation">{assets.map(item=><span key={item.symbol} style={{flex:item.value,background:item.color}}/>)}</div>
- <div className="legend">{assets.map(item=><span key={item.symbol}><i style={{background:item.color}}/>{item.symbol} <b className="mono">{(item.value/28940.15*100).toFixed(0)}%</b></span>)}</div></>;
+function Allocation({holdings,total}:{holdings:ReturnType<typeof portfolioHoldings>;total:number}){
+ return <><div className="allocationBar" aria-label="Portfolio asset allocation">{holdings.map(item=><span key={item.symbol} style={{flex:item.cents,background:item.color}}/>)}</div>
+ <div className="legend">{holdings.map(item=><span key={item.symbol}><i style={{background:item.color}}/>{item.symbol} <b className="mono">{(item.cents/total*100).toFixed(0)}%</b></span>)}</div></>;
 }
 function EntryRow({entry,onClick}:{entry:Entry;onClick:()=>void}){
  return <button className="entry" onClick={onClick}><span className={'entryIcon '+tone(entry.status)}><Icon name={entry.category==='Orders'?'bag':entry.category==='Investments'?'invest':entry.status==='Failed'?'alert':'wallet'}/></span><span className="entryInfo"><strong>{entry.name}</strong><small>{entry.date} · {entry.category}</small></span><span className="entryEnd"><strong className="mono">{entry.cents<0?'+':''}${money(Math.abs(entry.cents))}</strong><Badge tone={tone(entry.status)}>{entry.status}</Badge></span></button>;
@@ -71,6 +71,7 @@ export function Dashboard({screen}:{screen:Screen}){
  const router=useRouter();
  const [settings,setSettings]=useStored('settings',defaults);
  const [policy,setPolicy]=useStored('policy',demoPolicy);
+ useEffect(()=>{if(!policy.spentDay)setPolicy(previous=>({...previous,spentDay:utcDay()}));},[policy.spentDay,setPolicy]);
  const [demoBalance,setDemoBalance]=useStored('balance',1248050);
  const [cart,setCart]=useStored('cart',initialCart);
  const [entries,setEntries]=useStored('activity',seedActivity);
@@ -116,6 +117,9 @@ export function Dashboard({screen}:{screen:Screen}){
  const currentEntries=live?testEntries.filter(entry=>!!owner&&owner.toLowerCase()===entry.owner?.toLowerCase()):entries;
  const thisOrders=owner?liveOrders.filter(order=>order.owner.toLowerCase()===owner.toLowerCase()):[];
  const liveItems=pick.flatMap(item=>{const product=catalog.find(record=>record.id===item.id);return product?[{...product,quantity:item.quantity}]:[];});
+ const holdings=portfolioHoldings(entries);
+ const portfolioTotal=holdings.reduce((sum,asset)=>sum+asset.cents,0);
+ const trackedOrder=entries.find(entry=>entry.category==='Orders');
  const split=groupCart(cart);
  const cartTotal=totalOf(cart);
  const liveTotal=liveItems.reduce((result,item)=>result+item.amount*item.quantity,0);
@@ -173,16 +177,16 @@ export function Dashboard({screen}:{screen:Screen}){
    return()=>{active=false;};
  },[owner,live,liveMerchantList,snapshotRetry]);
  useEffect(()=>{
-   if(!live||!owner||!provider())return;
+   if(!live||!owner||!provider()||!snapshot)return;
    let active=true;
    for(const order of liveOrders.filter(item=>item.owner.toLowerCase()===owner.toLowerCase())){
      void getApi().orderStatus(owner,order.id).then(data=>{
-       const state=data.status===2?'Completed':data.status===3?'Cancelled':data.status===1&&data.deadline>BigInt(Math.floor(Date.now()/1000))?'Approved':'Failed';
+       const state=data.status===2?'Completed':data.status===3?'Cancelled':data.status===1&&data.revision===snapshot.revision&&!data.expired?'Approved':'Failed';
        if(active)setOrderStates(previous=>({...previous,[order.id]:state}));
      }).catch(()=>{});
    }
    return()=>{active=false;};
- },[live,owner,liveOrders]);
+ },[live,owner,liveOrders,snapshot]);
 
  const open=(kind:FormKind,preset?:string)=>{setNotice(undefined);setCopied(false);setDialog({kind,preset});};
  const close=()=>{setDialog(undefined);setNotice(undefined);setCopied(false);};
@@ -221,7 +225,7 @@ export function Dashboard({screen}:{screen:Screen}){
    setCheckout('review');
    setCart(draft);
    setEntries(previous=>{
-     const retained=previous.flatMap(entry=>entry.id!=='cart'?[entry]:entry.status==='Completed'?[{...entry,id:crypto.randomUUID()}]:[]);
+     const retained=previous.flatMap(entry=>entry.id!=='cart'?[entry]:(entry.status==='Completed'||entry.status==='Cancelled')?[{...entry,id:crypto.randomUUID()}]:[]);
      if(!draft.length)return retained;
      return [{id:'cart',name:groupCart(draft).map(group=>group.merchant).join(' & '),category:'Orders',status:'Pending',cents:totalOf(draft),date:now(),detail:'Multi-merchant cart checkout'},...retained];
    });
@@ -260,7 +264,7 @@ export function Dashboard({screen}:{screen:Screen}){
      if(reason)throw Error(reason);
      if(execute){
        setDemoBalance(value=>value-cartTotal-checkoutFee);
-       setPolicy(value=>({...value,spent:value.spent+cartTotal+checkoutFee}));
+       setPolicy(value=>addSpending(value,cartTotal+checkoutFee));
        setCart([]);
      }
      const recordEntry:Entry={id:'cart',name:split.map(group=>group.merchant).join(' & '),category:'Orders',status:execute?'Completed':'Approved',cents:cartTotal,date:now(),detail:split.map(group=>group.merchant+' · '+money(group.cents)+' USDC').join(' | '),fee:checkoutFee};
@@ -280,7 +284,7 @@ export function Dashboard({screen}:{screen:Screen}){
      }
      const order={id:randomOrder(),owner:customer,recipients:[...grouped.keys()],amounts:[...grouped.values()].map(String),total:String(liveTotal)};
      const api=getApi();
-     const receipt=await api.write(customer,{functionName:'approveOrder',args:[order.id,0,order.recipients,order.amounts.map(BigInt),BigInt(Math.floor(Date.now()/1000)+3600)]},transaction=>{
+     const receipt=await api.write(customer,{functionName:'approveOrder',args:[order.id,0,order.recipients,order.amounts.map(BigInt),await api.approvalDeadline()]},transaction=>{
        setLiveOrders(previous=>[order,...previous]);pendingHash(transaction);
      });
      setOrderStates(previous=>({...previous,[order.id]:'Approved'}));setPick([]);
@@ -311,7 +315,7 @@ export function Dashboard({screen}:{screen:Screen}){
      setChat(previous=>[...previous,{role:'user',content:message}]);
      if(/\b(?:track|tracking|status of|where(?:'s| is))\b.*\b(?:order|package)\b/i.test(message)){
        const latest=thisOrders[0];
-       const status=live?(latest?orderStates[latest.id]??'Pending':'No Sepolia order saved in this browser'):entries.find(entry=>entry.id==='cart')?.status??'No recent demo order';
+       const status=live?(latest?orderStates[latest.id]??'Pending':'No Sepolia order saved in this browser'):trackedOrder?.status??'No recent demo order';
        setChat(previous=>[...previous,{role:'assistant',mode:'Order tracking',content:status+'. Open Activity to see approvals and receipts.',activity:true}]);
        return;
      }
@@ -452,7 +456,7 @@ export function Dashboard({screen}:{screen:Screen}){
  const approvalQueue=()=> <Card>
    {sectionHead('Pending Approvals',<Badge>{live?thisOrders.filter(order=>orderStates[order.id]==='Approved').length:Number(!!demoPending)+Number(!!demoApproved)+Number(pendingInvest)}</Badge>)}
    {live?<p className="muted">Review confirmed on-chain approvals and execute them in Activity. <Link href="/activity" className="textLink">Open activity</Link></p>:<div className="stack">
-    {(demoPending||demoApproved)&&<div className="orderLine"><div className="sectionHead"><h3>Multi-Merchant Cart Checkout</h3><Badge tone={demoApproved?'purple':'amber'}>{demoApproved?'Approved':'Pending'}</Badge></div><p className="muted">Dot AI Shopping · {split.length} merchants</p><p className="mono">Total: ${money(cartTotal)} USDC</p><div className="actions"><button className="primary" onClick={beginCheckout}>{demoApproved?'Review execution':'Review & Pay'}</button><button className="bare" onClick={()=>setEntries(previous=>previous.map(entry=>entry.id==='cart'?{...entry,status:'Cancelled'}:entry))}>Reject</button></div></div>}
+    {(demoPending||demoApproved)&&<div className="orderLine"><div className="sectionHead"><h3>Multi-Merchant Cart Checkout</h3><Badge tone={demoApproved?'purple':'amber'}>{demoApproved?'Approved':'Pending'}</Badge></div><p className="muted">Dot AI Shopping · {split.length} merchants</p><p className="mono">Total: ${money(cartTotal)} USDC</p><div className="actions"><button className="primary" onClick={beginCheckout}>{demoApproved?'Review execution':'Review & Pay'}</button><button className="bare" onClick={()=>{setCart([]);setEntries(previous=>previous.map(entry=>entry.id==='cart'?{...entry,status:'Cancelled'}:entry));info('Cart rejected.');}}>Reject</button></div></div>}
     {pendingInvest&&<div className="orderLine"><div className="sectionHead"><h3>ETH + SOL Rebalance Proposal</h3><Badge tone="amber">Pending</Badge></div><p className="muted">AI portfolio proposal · Simulated</p><p className="mono">Total: $450.00 USDC</p><div className="actions"><Link className="primary" href="/invest">Review Proposal</Link><button className="bare" onClick={()=>setPendingInvest(false)}>Dismiss</button></div></div>}
     {!demoPending&&!demoApproved&&!pendingInvest&&<p className="empty">You’re all caught up.</p>}
    </div>}
@@ -462,10 +466,10 @@ export function Dashboard({screen}:{screen:Screen}){
      <Card className="balanceCard">
        <div className="sectionHead"><span className="caption"><Icon name="wallet" size={16}/> Available USDC Balance</span><Badge tone={walletRequired?'amber':'green'}>{walletRequired?'Disconnected':live?'Sepolia':'Base · Demo'}</Badge></div>
        <div className="balance mono">{live?(snapshot?'$'+formatUSDC(snapshot.balance):'—'):'$'+money(demoBalance)}</div>
-       <p className="muted">{live?(account?(snapshot?'Wallet: '+testAmount(snapshot.walletBalance):'Loading on-chain balance…'):'Connect MetaMask to read your balance'):'Daily AI spend used: $'+money(policy.spent)+' / $'+money(policy.perDay)+' USDC'}</p>
+       <p className="muted">{live?(account?(snapshot?'Wallet: '+testAmount(snapshot.walletBalance):'Loading on-chain balance…'):'Connect MetaMask to read your balance'):'Daily AI spend used: $'+money(spentToday(policy))+' / $'+money(policy.perDay)+' USDC'}</p>
        <div className="quickGrid">{[['deposit','Deposit'],['send','Send'],['scan','Scan QR'],['dot','Ask Dot']].map(([id,label])=>id==='dot'?<Link key={id} className="quick" href="/dot"><span><Icon name={id}/></span>{label}</Link>:<button className="quick" key={id} onClick={()=>{setRecipient('');open(id as FormKind);}}><span><Icon name={id==='scan'?'qr':id}/></span>{label}</button>)}</div>
      </Card>
-     <Card>{sectionHead('Portfolio Overview',<Link className="textLink" href="/invest">View portfolio</Link>)}<div className="sectionHead"><span className="portfolioNumber mono">$28,940.15</span><span className="positive mono">+4.24% (30D)</span></div><p className="muted">Simulated portfolio</p><Allocation/></Card>
+     <Card>{sectionHead('Portfolio Overview',<Link className="textLink" href="/invest">View portfolio</Link>)}<div className="sectionHead"><span className="portfolioNumber mono">${money(portfolioTotal)}</span></div><p className="muted">Simulated portfolio</p><Allocation holdings={holdings} total={portfolioTotal}/></Card>
    </div>
    {approvalQueue()}
    <Card>{sectionHead('Recent Transactions',<Link href="/activity" className="textLink">View all</Link>)}{currentEntries.filter(entry=>entry.status!=='Pending').slice(0,3).map(entry=><EntryRow key={entry.id} entry={entry} onClick={()=>viewReceipt(entry)}/>)}{!currentEntries.length&&<p className="empty">No confirmed transactions in this browser.</p>}</Card>
@@ -501,27 +505,28 @@ export function Dashboard({screen}:{screen:Screen}){
         <button className="primary full" disabled={live?!liveItems.length:!cart.length} onClick={beginCheckout}><Icon name="key" size={15}/> Review checkout</button>
         <Link href="/pilot" className="secondary full">Try the Sepolia checkout pilot</Link>
      </Card>
-     {live?liveOrdersPanel():<Card>{sectionHead('Order Tracking · #PQ-8841',<Badge>{entries.some(entry=>entry.id==='cart'&&entry.status==='Completed')?'Paid':'In transit'}</Badge>)}<p className="muted">Simulated merchant tracking</p><div className="track"><span/><span/></div><div className="sectionHead muted"><span>Paid</span><span>Shipped</span><span>Delivered</span></div></Card>}
+     {live?liveOrdersPanel():<Card>{sectionHead('Order tracking',trackedOrder&&<Badge tone={tone(trackedOrder.status)}>{trackedOrder.status}</Badge>)}{trackedOrder?<><Pair label={trackedOrder.name}>{money(trackedOrder.cents)} USDC</Pair><p className="muted">{trackedOrder.status==='Completed'?'Demo settlement completed.':trackedOrder.status==='Approved'?'Approved for demo settlement.':trackedOrder.status==='Pending'?'Waiting for buyer approval.':'See the order record for details.'}</p><button className="textLink" onClick={()=>viewReceipt(trackedOrder)}>View order record</button></>:<p className="muted">Your next order will appear here.</p>}</Card>}
    </div>
  </div>;
  const invest=()=> <>
    <div className="grid">
-     <Card>{sectionHead('Total portfolio value',<div className="segmented">{(Object.keys(periods) as Array<keyof typeof periods>).map(item=><button key={item} aria-pressed={period===item} onClick={()=>setPeriod(item)}>{item}</button>)}</div>)}<div className="balance mono">$28,940.15</div><p className="positive mono">+$2,189.43 (+8.18%) · simulated</p><Chart period={period}/><Allocation/></Card>
+     <Card>{sectionHead('Total portfolio value',<div className="segmented">{(Object.keys(periods) as Array<keyof typeof periods>).map(item=><button key={item} aria-pressed={period===item} onClick={()=>setPeriod(item)}>{item}</button>)}</div>)}<div className="balance mono">${money(portfolioTotal)}</div><p className="muted">Simulated performance · {period}</p><Chart period={period}/><Allocation holdings={holdings} total={portfolioTotal}/></Card>
      <Card className="proposal">{sectionHead('AI Portfolio Proposal',<Badge tone="amber">{pendingInvest?'Pending':'Simulated'}</Badge>)}<h3>L1 Momentum Rebalance</h3><p className="muted">Adjust the amounts to prepare a simulated multi-asset allocation.</p>
        <div className="allocationInputs">{assets.map(asset=><Field key={asset.symbol} label={asset.symbol+' (USDC)'}><input inputMode="decimal" value={alloc[asset.symbol]??''} onChange={event=>setAlloc(previous=>({...previous,[asset.symbol]:event.target.value}))} placeholder="0.00"/></Field>)}</div>
        <Pair label="Total allocation"><span className="mono">${money(investmentTotal*100)}</span></Pair><button className="primary full" onClick={()=>{try{if(!investmentLines.length)throw Error('Enter at least one allocation amount.');investmentLines.forEach(item=>demoAmount(item.raw));open('investment');}catch(error){failure(error);}}}><Icon name="key" size={16}/> Review simulated investment</button>
      </Card>
    </div>
    <Card>{sectionHead('Holdings & Watchlist',<Badge tone="neutral">Demo Data</Badge>)}<input className="full" placeholder="Search ETH, SOL, USDC, OUSG…" aria-label="Search holdings" value={filter} onChange={event=>setFilter(event.target.value)}/>
-     {assets.filter(asset=>(asset.symbol+' '+asset.name).toLowerCase().includes(filter.toLowerCase())).map(asset=><div className="pair holding" key={asset.symbol}><div><strong>{asset.symbol} · {asset.name}</strong><small className="muted">{watch.includes(asset.symbol)?'Watching':'Demo holding'}</small></div><span className="mono">${money(asset.value*100)} <small className="positive">{asset.change}</small></span><button className="chip" aria-pressed={watch.includes(asset.symbol)} aria-label={(watch.includes(asset.symbol)?'Unwatch ':'Watch ')+asset.symbol} onClick={()=>setWatch(previous=>previous.includes(asset.symbol)?previous.filter(item=>item!==asset.symbol):[...previous,asset.symbol])}>{watch.includes(asset.symbol)?'★':'☆'}</button></div>)}
+     {holdings.filter(asset=>(asset.symbol+' '+asset.name).toLowerCase().includes(filter.toLowerCase())).map(asset=><div className="pair holding" key={asset.symbol}><div><strong>{asset.symbol} · {asset.name}</strong><small className="muted">{watch.includes(asset.symbol)?'Watching':'Demo holding'}</small></div><span className="mono">${money(asset.cents)} <small className="positive">{asset.change}</small></span><button className="chip" aria-pressed={watch.includes(asset.symbol)} aria-label={(watch.includes(asset.symbol)?'Unwatch ':'Watch ')+asset.symbol} onClick={()=>setWatch(previous=>previous.includes(asset.symbol)?previous.filter(item=>item!==asset.symbol):[...previous,asset.symbol])}>{watch.includes(asset.symbol)?'★':'☆'}</button></div>)}
      {!assets.some(asset=>(asset.symbol+' '+asset.name).toLowerCase().includes(filter.toLowerCase()))&&<p className="empty">No assets match your search.</p>}
    </Card>
  </>;
  const activity=()=>{
-   const list=currentEntries.filter(entry=>(category==='All'||entry.category===category)&&(status==='All statuses'||entry.status===status));
+   const activityEntries=live&&category==='Investments'?entries.filter(entry=>entry.category==='Investments'):currentEntries;
+   const list=activityEntries.filter(entry=>(category==='All'||entry.category===category)&&(status==='All statuses'||entry.status===status));
    return <>
     <div className="filterRow"><div className="segmented">{(['All','Payments','Orders','Investments'] as const).map(item=><button key={item} aria-pressed={category===item} onClick={()=>setCategory(item)}>{item}</button>)}</div><select aria-label="Filter by status" value={status} onChange={event=>setStatus(event.target.value as typeof status)}>{['All statuses','Pending','Approved','Completed','Failed','Cancelled'].map(item=><option key={item}>{item}</option>)}</select></div>
-    <div className="stack activityRows">{list.map(entry=><EntryRow key={entry.id} entry={entry} onClick={()=>viewReceipt(entry)}/>)}{!list.length&&<Card><p className="empty">No activity matches these filters.</p></Card>}</div>
+    {live&&category==='Investments'&&<p className="muted">Simulated investments from this browser</p>}<div className="stack activityRows">{list.map(entry=><EntryRow key={entry.id} entry={entry} onClick={()=>viewReceipt(entry)}/>)}{!list.length&&<Card><p className="empty">No activity matches these filters.</p></Card>}</div>
     {live&&liveOrdersPanel()}
    </>;
  };
@@ -530,7 +535,7 @@ export function Dashboard({screen}:{screen:Screen}){
    <div className="grid">
      <Card>{sectionHead('AI Agent Guardrail Status',<Badge tone={walletRequired||inactiveAgent?'neutral':activePaused?'red':'green'}>{walletRequired?'Disconnected':inactiveAgent?'Unconfigured':activePaused?'Paused':live&&!snapshot?'Loading':'Active'}</Badge>)}<p className="muted">Emergency pause blocks agent-assisted order execution.</p><div className="actions"><button className={activePaused?'secondary':'danger'} onClick={()=>open('pause')}><Icon name="alert" size={15}/> {activePaused?'Resume AI Agent':'Emergency Pause'}</button>{live&&<button className="secondary" onClick={()=>open('revoke')}>Revoke agent</button>}</div></Card>
      <Card>{sectionHead('Wallet Information',<button className="textLink" onClick={()=>open('wallet')}>View wallet</button>)}<Pair label="Wallet address"><span className="mono">{live?(owner?short(owner):'Disconnected'):short(demoAddress)}</span></Pair><Pair label="Network">{live?'Ethereum Sepolia':'Base Sepolia · Demo'}</Pair><Pair label="Policy permissions">{live?'1 owner · 1 agent':'Demo profile'}</Pair></Card>
-     <Card>{sectionHead('Spending Limits',<button className="textLink" onClick={()=>open('limits')}>Edit limits</button>)}<Pair label="Per transaction"><span className="mono">{live?testAmount(snapshot?.maxOrder):money(policy.perOrder)+' USDC'}</span></Pair><div className="track"><span style={{width:'30%'}}/></div><Pair label="Daily remaining"><span className="mono">{live?testAmount(snapshot?.remaining):money(Math.max(0,policy.perDay-policy.spent))+' USDC'}</span></Pair><div className="track"><span style={{width:live&&snapshot?.maxDay?String(Number(snapshot.remaining*100n/snapshot.maxDay))+'%':policy.perDay?Math.max(0,1-policy.spent/policy.perDay)*100+'%':'0%'}}/></div></Card>
+     <Card>{sectionHead('Spending Limits',<button className="textLink" onClick={()=>open('limits')}>Edit limits</button>)}<Pair label="Per transaction"><span className="mono">{live?testAmount(snapshot?.maxOrder):money(policy.perOrder)+' USDC'}</span></Pair><Pair label="Daily remaining"><span className="mono">{live?testAmount(snapshot?.remaining):money(Math.max(0,policy.perDay-spentToday(policy)))+' USDC'}</span></Pair><div className="track"><span style={{width:live&&snapshot?.maxDay?String(Number(snapshot.remaining*100n/snapshot.maxDay))+'%':policy.perDay?Math.max(0,1-spentToday(policy)/policy.perDay)*100+'%':'0%'}}/></div></Card>
      <Card>{sectionHead('AI Agent Permissions')}{live?<><Pair label="Authorized agent"><span className="mono">{snapshot?short(snapshot.agent):'—'}</span></Pair><Pair label="Policy revision">{snapshot?.revision.toString()??'—'}</Pair></>:<>{([['shopping','Multi-Merchant Shopping'],['invest','Portfolio Rebalance']] as const).map(([permission,label])=><label className="toggleRow" key={permission}><span><strong>{label}</strong><small>Requires your approval</small></span><input type="checkbox" checked={policy[permission]} onChange={event=>setPolicy(value=>({...value,[permission]:event.target.checked}))}/></label>)}</>}</Card>
      <Card>{sectionHead('Approved Merchants',<button className="textLink" onClick={()=>open('merchant')}>Manage</button>)}{(live?liveMerchantList:policy.merchants).map((merchant,index)=><Pair key={merchant} label={live?short(merchant):merchant}><Badge tone={live?(snapshot?.permissions[index]?'green':'neutral'):'green'}>{live?(snapshot?snapshot.permissions[index]?'Allowed':'Blocked':'Unknown'):'Allowed'}</Badge></Pair>)}{!live&&!policy.merchants.length&&<p className="empty">No approved merchants.</p>}</Card>
      <Card>{sectionHead('Security History')}{securityEntries.length?securityEntries.slice(0,4).map(entry=><EntryRow key={entry.id} entry={entry} onClick={()=>viewReceipt(entry)}/>):<p className="empty">No security events recorded in this browser.</p>}</Card>
@@ -631,7 +636,7 @@ export function Dashboard({screen}:{screen:Screen}){
      <Pair label="Mode">{live?'Ethereum Sepolia':'Demo Data'}</Pair><Pair label="Wallet">{account?<span className="mono">{short(account)}</span>:'Disconnected'}</Pair>
      {live&&snapshot&&<><Pair label="PYQO test USDC">{testAmount(snapshot.balance)}</Pair><Pair label="Wallet test USDC">{testAmount(snapshot.walletBalance)}</Pair><Pair label="Contract allowance">{testAmount(snapshot.allowance)}</Pair></>}
      <button className="primary full" disabled={busy} onClick={()=>void connect()}>{busy?'Connecting…':account?'Reconnect MetaMask':'Connect MetaMask'}</button>
-     <button className="secondary full" onClick={()=>{setMode(live?'demo':'live');close();}}>{live?'Use demo data':'Use Sepolia mode'}</button>
+     <button className="secondary full" onClick={()=>{setMode(live?'demo':'live');close();if(screen==='pilot')router.push('/');}}>{live?'Use demo data':'Use Sepolia mode'}</button>
      <div className="actions"><button className="secondary" onClick={()=>open('receive')}>Receive QR</button><button className="secondary" onClick={()=>open('withdraw')}>Withdraw USDC</button></div>
    </div>;
    if(kind==='receipt'&&currentReceipt)return <div className="stack">
@@ -655,10 +660,10 @@ export function Dashboard({screen}:{screen:Screen}){
      <p className="muted">Approval records a simulated allocation in your demo activity.</p><button className="primary full" onClick={()=>void run(()=>{
        const cents=investmentLines.reduce((sum,item)=>sum+demoAmount(item.raw),0);
        if(policy.paused||!policy.invest)throw Error('Investment simulation is paused in PYQO Key.');
-       if(cents>policy.perOrder||cents+policy.spent>policy.perDay)throw Error('This allocation exceeds your demo spending limits.');
+       if(cents>policy.perOrder||cents+spentToday(policy)>policy.perDay)throw Error('This allocation exceeds your demo spending limits.');
        if(cents>demoBalance)throw Error('Your demo USDC balance is too low.');
-       setDemoBalance(value=>value-cents);setPolicy(value=>({...value,spent:value.spent+cents}));setPendingInvest(false);
-       addEntry({name:'Simulated allocation approved',category:'Investments',status:'Completed',cents,detail:investmentLines.map(item=>item.symbol+' '+item.raw+' USDC').join(' · ')});
+       setDemoBalance(value=>value-cents);setPolicy(value=>addSpending(value,cents));setPendingInvest(false);
+       addEntry({name:'Simulated allocation approved',category:'Investments',status:'Completed',cents,allocation:Object.fromEntries(investmentLines.map(item=>[item.symbol,demoAmount(item.raw)])),detail:investmentLines.map(item=>item.symbol+' '+item.raw+' USDC').join(' · ')});
        close();info('Simulated allocation recorded in demo Activity.');
      })}>Approve simulation</button>
    </div>;
@@ -692,7 +697,7 @@ export function Dashboard({screen}:{screen:Screen}){
      <div className="workspace">
        {!dialog&&banner()}
         {screen==='home'&&<div className="actions"><Link href="/pilot" className="secondary">Try the Sepolia checkout pilot</Link></div>}
-       {screen==='home'&&!live&&(settings.alerts&&demoApproved||settings.warnings&&policy.spent>=policy.perDay*.8)&&<div className="notice" role="status">{settings.warnings&&policy.spent>=policy.perDay*.8?'Demo spending is at 80% or more of the daily cap.':'An approved demo order is ready to execute.'}</div>}
+       {screen==='home'&&!live&&(settings.alerts&&demoApproved||settings.warnings&&spentToday(policy)>=policy.perDay*.8)&&<div className="notice" role="status">{settings.warnings&&spentToday(policy)>=policy.perDay*.8?'Demo spending is at 80% or more of the daily cap.':'An approved demo order is ready to execute.'}</div>}
        {pages[screen]()}
      </div>
    </main>

@@ -12,7 +12,20 @@ export const assets = [
 ];
 export type Category='Payments'|'Orders'|'Investments';
 export type Status='Pending'|'Approved'|'Completed'|'Failed'|'Cancelled';
-export type Entry={id:string;name:string;category:Category;status:Status;cents:number;date:string;detail:string;fee?:number;hash?:`0x${string}`;gasWei?:string;owner?:string};
+export type Entry={id:string;name:string;category:Category;status:Status;cents:number;date:string;detail:string;fee?:number;hash?:`0x${string}`;gasWei?:string;owner?:string;allocation?:Record<string,number>};
+export function portfolioHoldings(entries:Entry[]){
+  const holdings=assets.map(asset=>({...asset,cents:Math.round(asset.value*100)}));
+  for(const entry of entries){
+    if(entry.category!=='Investments'||entry.status!=='Completed'||entry.name!=='Simulated allocation approved')continue;
+    for(const holding of holdings){
+      // Older receipts store each allocation as "SYMBOL amount USDC".
+      const legacyLine=entry.detail.split(' · ').find(line=>line.startsWith(holding.symbol+' '));
+      const cents=entry.allocation?.[holding.symbol]??Math.round(Number(legacyLine?.split(' ')[1])*100);
+      if(Number.isSafeInteger(cents)&&cents>0)holding.cents+=cents;
+    }
+  }
+  return holdings;
+}
 export const seedActivity:Entry[]=[
   {id:'cart',name:'Apple Store & Aesop',category:'Orders',status:'Pending',cents:14200,date:'Dec 26, 11:42 AM',detail:'Multi-merchant cart checkout'},
   {id:'nothing',name:'Nothing Tech Store',category:'Payments',status:'Completed',cents:19500,date:'Dec 26, 11:14 AM',detail:'Demo payment',fee:2},
@@ -21,8 +34,11 @@ export const seedActivity:Entry[]=[
   {id:'deposit',name:'USDC Deposit (Base)',category:'Payments',status:'Completed',cents:135000,date:'Dec 24, 10:20 AM',detail:'Simulated demo deposit'},
 ];
 export const defaults={theme:'light',alerts:true,warnings:true,profile:'Alex Rivera'};
-export const demoPolicy={paused:false,perOrder:100000,perDay:150000,spent:0,shopping:true,invest:true,merchants:['Apple Store','Aesop','Nothing Tech Store']};
+export const utcDay=()=>new Date().toISOString().slice(0,10);
+export const demoPolicy={paused:false,perOrder:100000,perDay:150000,spent:0,spentDay:utcDay(),shopping:true,invest:true,merchants:['Apple Store','Aesop','Nothing Tech Store']};
 export type Policy=typeof demoPolicy;
+export const spentToday=(policy:Policy)=>!policy.spentDay||policy.spentDay===utcDay()?policy.spent:0;
+export const addSpending=(policy:Policy,cents:number)=>({...policy,spentDay:utcDay(),spent:spentToday(policy)+cents});
 export type Product=(typeof demoProducts)[number];
 export type Line={product:Product;quantity:number};
 export const initialCart=demoProducts.slice(0,2).map(product=>({product,quantity:1}));
@@ -52,7 +68,7 @@ export function guardShopping(policy:Policy,lines:Line[],balance:number,fee:numb
   if(!lines.length) return 'Add at least one item to your cart.';
   if(policy.paused||!policy.shopping) return 'Shopping is paused in PYQO Key.';
   if(groupCart(lines).some(group=>!policy.merchants.includes(group.merchant))) return 'A merchant is outside your approved list.';
-  if(total>policy.perOrder||total+policy.spent>policy.perDay) return 'This order exceeds a PYQO Key spending limit.';
+  if(total>policy.perOrder||total+spentToday(policy)>policy.perDay) return 'This order exceeds a PYQO Key spending limit.';
   if(total>balance) return 'Your demo USDC balance is too low.';
   return '';
 }

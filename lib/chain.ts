@@ -100,8 +100,12 @@ export function walletApi(provider:Pick<EIP1193Provider,'request'>) {
     },
     async orderStatus(account:Address,id:Hex){
       await verifyDeployment();
-      const [, , deadline,revision, ,status]=await client.readContract({...contract,functionName:'orders',args:[account,id]});
-      return {deadline,revision,status};
+      const block=await client.getBlock();
+      const [, , deadline,revision, ,status]=await client.readContract({...contract,functionName:'orders',args:[account,id],blockNumber:block.number});
+      return {expired:deadline<block.timestamp,revision,status};
+    },
+    async approvalDeadline(){
+      return (await client.getBlock()).timestamp+3600n;
     },
     async approve(account:Address,amount:bigint,onHash:(hash:Hex)=>void){
       await verifyDeployment();
